@@ -555,14 +555,38 @@ test_that("a one-column fixed effects matrix keeps its shape when rows are dropp
   complete <- lm_robust(
     weight ~ Time:Diet, data = d, subset = !is.na(Chick), fixed_effects = ~Chick
   )
-  fe_dropped <- model.frame(dropped)[["(fixed_effects)"]]
-  fe_complete <- model.frame(complete)[["(fixed_effects)"]]
+  # estimatr's method by name: clubSandwich, loaded by another test file,
+  # registers its own model.frame() for lm_robust.
+  fe_dropped <- estimatr:::model.frame.lm_robust(dropped)[["(fixed_effects)"]]
+  fe_complete <- estimatr:::model.frame.lm_robust(complete)[["(fixed_effects)"]]
   expect_equal(dim(fe_dropped), c(nrow(d) - 6L, 1L))
   expect_identical(dimnames(fe_dropped), dimnames(fe_complete))
   expect_equal(unname(fe_dropped), unname(fe_complete))
 
   d$x <- d$Time
   d$x[1:2] <- NA
-  scaled <- model.frame(lm_robust(weight ~ scale(x), data = d))
+  scaled <- estimatr:::model.frame.lm_robust(lm_robust(weight ~ scale(x), data = d))
   expect_equal(dim(scaled[["scale(x)"]]), c(nrow(d) - 2L, 1L))
+})
+
+test_that("a fixed-effects formula held in a variable is the one the methods use", {
+  # terms(), hatvalues(), and model.frame() re-evaluated the call's
+  # `fixed_effects` expression outside the caller, so a formula held in a local
+  # variable was "not found", and a same-named object in the workspace was
+  # used in its place without a word. The fit now stores the formula it used.
+  set.seed(343)
+  d <- data.frame(y = rnorm(30), x = rnorm(30), g = rep(letters[1:3], 10))
+  direct <- lm_robust(y ~ x, data = d, fixed_effects = ~ g)
+  fit_in <- function(d) {
+    fe <- ~ g
+    lm_robust(y ~ x, data = d, fixed_effects = fe)
+  }
+  fe <- ~ x
+  held <- fit_in(d)
+  expect_identical(attr(terms(held), "term.labels"), attr(terms(direct), "term.labels"))
+  expect_equal(hatvalues(held), hatvalues(direct))
+  expect_equal(
+    estimatr:::model.frame.lm_robust(held)[["g"]],
+    estimatr:::model.frame.lm_robust(direct)[["g"]]
+  )
 })

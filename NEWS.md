@@ -82,6 +82,14 @@ A new vignette renders `inst/contract/contract.csv`, the file `tests/testthat/te
 
 ## Fixes
 
+### `horvitz_thompson()` matches per-unit probabilities to the rows the estimate uses
+
+A matrix, data frame, or vector of per-unit probabilities passed to `condition_prs` was never subset to the rows that survive dropped missing values or, with more than two arms, the two conditions contrasted, so each unit was paired with another unit's probabilities and the estimate and standard error were wrong without a word. On a six-unit three-arm design the estimate was -25 where the Horvitz-Thompson formula gives 1.39. Every format other than a declaration is now turned into one matrix with a row for each row of the data and subset in one place. Per-unit probabilities must have one entry for every row of the data, including rows dropped for missing values, as a declaration must; a vector or matrix cut to the remaining rows, which was accepted, is now refused with a message giving both counts. A per-unit vector describes two conditions and is refused when the treatment has more, where it had returned an estimate built on `1 - p` as the probability of `condition1`. A tibble now works. `condition_prs` is evaluated in `data` again, as in 1.x, so `condition_prs = p` names a column; since 2.0.0 it had stopped with "object 'p' not found", or used an object named `p` in the workspace. A missing probability is refused for a unit in the analysis and ignored for a dropped one. Thanks to @chenyangsu for the report and the fix of the matrix, data frame, and vector formats (#431).
+
+### `terms()`, `hatvalues()`, and `model.frame()` use the fixed effects the fit used
+
+The three methods re-evaluated the call's `fixed_effects` expression outside the caller's environment, so a fit whose fixed-effects formula was held in a variable inside a function, as in a simulation loop, stopped with "object not found", and with an object of that name in the workspace used it instead without a word: `terms()` dropped the absorbed factor. `predict()` with `newdata` did the same. The fit now stores the formula it used, as `fixed_effects_formula`.
+
 ### `na.action()` returns the rows a fit dropped
 
 `lm_robust()`, `lm_lin()`, and `iv_robust()` fits did not store the rows dropped for a missing value, so `na.action(fit)` was `NULL` on every fit. Each now stores `na.action`, of class `"omit"` as on an `lm()` fit, naming the rows dropped for a missing value in any variable the fit used, including its clusters, weights, and fixed effects. clubSandwich 0.7.0 has its own `na.action()` for `lm_robust`, which returns row names. See #422.

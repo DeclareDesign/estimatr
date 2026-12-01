@@ -26,7 +26,7 @@ terms.iv_robust <- function(x, ...) {
 }
 
 with_absorbed_factors <- function(x, trms, classes) {
-  fe_formula <- eval_tidy(as.list(x[["call"]])[["fixed_effects"]])
+  fe_formula <- x[["fixed_effects_formula"]]
   full <- reformulate(
     c(attr(trms, "term.labels"), attr(terms(fe_formula), "term.labels")),
     response = if (attr(trms, "response")) attr(trms, "variables")[[2L]],

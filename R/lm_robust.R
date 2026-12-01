@@ -283,6 +283,7 @@ lm_robust <- function(formula,
         terms         = model_data$terms,
         xlevels       = model_data$xlevels,
         felevels      = model_data$fe_level_names,
+        fixed_effects_formula = model_data$fe_formula,
         tss           = tss_full,
         weights       = model_data$weights,
         outcome       = deparse(formula[[2]], nlines = 5)

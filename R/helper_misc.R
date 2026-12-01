@@ -204,6 +204,7 @@ lm_return <- function(return_list, model_data, formula,
     return_list[["terms"]] <- model_data$terms
     return_list[["xlevels"]] <- model_data$xlevels
     return_list[["felevels"]] <- model_data$felevels
+    return_list[["fixed_effects_formula"]] <- model_data[["fe_formula"]]
     return_list[["weights"]] <- model_data$weights
     if (is.matrix(model_data$outcome) &&
         is.character(colnames(model_data$outcome))) {
@@ -491,6 +492,7 @@ fe_full_scale <- function(return_list, yoriginal, model_data) {
   return_list[["adj.r.squared"]] <- 1 - (1 - r2_full) * (n_obs - 1L) / return_list[["df.residual"]]
   return_list[["tss"]] <- ss[["tss"]]
   return_list[["felevels"]] <- model_data[["fe_level_names"]]
+  return_list[["fixed_effects_formula"]] <- model_data[["fe_formula"]]
   return_list
 }
 

@@ -284,7 +284,7 @@ add_fes <- function(preds, object, newdata) {
     )
   }
 
-  fe_formula <- eval_tidy(as.list(object[["call"]])[["fixed_effects"]])
+  fe_formula <- object[["fixed_effects_formula"]]
   fe_frame <- stats::model.frame.default(fe_formula, data = newdata, na.action = NULL)
   fe_names <- paste0(names(fe_frame)[1L], as.factor(fe_frame[[1L]]))
 
@@ -330,7 +330,7 @@ model.frame.iv_robust <- function(formula, ...) {
   object <- formula
   f <- object[["formula"]]
   if (isTRUE(object[["fes"]])) {
-    fe_formula <- eval_tidy(as.list(object[["call"]])[["fixed_effects"]])
+    fe_formula <- object[["fixed_effects_formula"]]
     fe <- paste(attr(terms(fe_formula), "term.labels"), collapse = " + ")
     parts <- vapply(1:2, function(i) {
       deparse1(formula(Formula::as.Formula(f), lhs = 0, rhs = i)[[2L]])

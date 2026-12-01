@@ -78,6 +78,7 @@ clean_model_data <- function(data, datargs, estimator = "") {
         data.frame(as.factor(fe_formula), stringsAsFactors = TRUE),
         fe_name
       )
+      fe_formula <- stats::as.formula(paste("~", fe_name), env = m_formula_env)
     } else {
       fe_mf <- stats::model.frame.default(fe_formula, data = data, na.action = NULL)
     }
@@ -94,6 +95,7 @@ clean_model_data <- function(data, datargs, estimator = "") {
     mfargs[["fixed_effects"]] <- sym(name)
   } else {
     fe_level_names <- NULL
+    fe_formula <- NULL
   }
 
   # IV needs Formula (for the | separator); everything else uses plain formula
@@ -271,6 +273,7 @@ clean_model_data <- function(data, datargs, estimator = "") {
     }
   }
   ret[["fe_level_names"]] <- fe_level_names
+  ret[["fe_formula"]] <- fe_formula
 
   ret[["terms"]] <- attr(mf, "terms")
   dcs <- attr(ret[["terms"]], "dataClasses")
