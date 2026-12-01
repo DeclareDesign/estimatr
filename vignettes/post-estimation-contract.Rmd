@@ -50,6 +50,8 @@ One rule assigns every promise, so that the next generic is placed by it rather 
 - A cell **errors** where no package should answer. `logLik()`, `AIC()`, and `BIC()` are the case to know: the estimators assume no distribution, and estimatr registers no `logLik()` on any class, because performance registers one for `iv_robust()` fits and a refusal on `lm_robust()` fits alone would make the answer depend on which package loaded last. The rest are generics that read internals an estimatr fit does not have, such as `qr()`, `effects()`, `alias()`, and `anova()`.
 - A cell **returns** where there is no reference to hold the value to: the fit-level generics on `horvitz_thompson()`, which has no reference fit; `summary(fit)$fstatistic` where the fit's F statistic is a robust Wald statistic rather than `lm()`'s; and `terms()` and `labels()` on `lm_lin()`, whose translated formula has no counterpart.
 
+An agreeing cell holds only while the data is what the fit used. A fit stores no model frame, so `model.frame()`, `model.matrix()`, `hatvalues()`, `augment()`, and the sandwich methods rebuild it from the call. Each rebuild is checked against the fitted values, residuals, weights, and coefficients the fit does store, and if the data has been edited, shortened, or reordered since, the method stops and names what differs rather than answer for another model.
+
 ## The fits
 
 All eleven are fit to one simulated dataset of 60 rows with a binary treatment `z`, a covariate `x`, a binary instrument `iv`, ten clusters `g`, a four-level factor `f`, weights `w` (three of them zero), and a second outcome `y2`.

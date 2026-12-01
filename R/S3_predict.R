@@ -396,8 +396,110 @@ rebuild_model_data <- function(object, formula, estimator = "") {
     env
   )
   # The fit has already given any warning about dropped rows.
-  suppressWarnings(clean_model_data(data = data, datargs, estimator = estimator))
+  rebuild <- function(f, estimator) {
+    datargs[["formula"]] <- rlang::new_quosure(f, env)
+    suppressWarnings(clean_model_data(data = data, datargs, estimator = estimator))
+  }
+  model_data <- rebuild(formula, estimator)
+  is_iv <- inherits(object, "iv_robust")
+  fit_formula <- if (is_iv) object[["formula"]] else stats::formula(object[["terms"]])
+  fit_estimator <- if (is_iv) "iv" else ""
+  as_fitted <- identical(formula, fit_formula) && identical(estimator, fit_estimator)
+  check_rebuilt_data(
+    object,
+    if (as_fitted) model_data else rebuild(fit_formula, fit_estimator),
+    data_label = if (is.null(call[["data"]])) NULL else deparse1(call[["data"]])
+  )
+  model_data
 }
+
+# The rebuilt data is the fit's only if the data the call names is what it was
+# when the fit was made. Edited since, it gave model.frame(), model.matrix(),
+# hatvalues(), and every sandwich estimator a different model's numbers
+# without a word. The fit stores its fitted values, residuals, weights, and
+# coefficients, which is enough to tell: the rebuilt outcome has to be their
+# sum, and the rebuilt design times the coefficients has to be the fitted
+# values, up to the absorbed fixed effects. For iv_robust the residuals are
+# also orthogonal to the regressors projected on the instruments, which is
+# what an edited instrument breaks.
+check_rebuilt_data <- function(object, model_data, data_label = NULL) {
+  fitted <- object[["fitted.values"]]
+  resid <- object[["residuals"]]
+  if (is.null(fitted) || is.null(resid)) return(invisible(NULL))
+  refuse <- function(what) {
+    stop(
+      "The data this fit was estimated on has changed since the fit: ",
+      if (is.null(data_label)) "the variables of its call" else paste0("`", data_label, "`"),
+      " now gives ", what, ". An estimatr fit does not store its data, so ",
+      "`model.frame()`, `model.matrix()`, `hatvalues()`, and the sandwich ",
+      "methods rebuild it from the call. Refit the model on the current ",
+      "data, or restore the data the fit used.",
+      call. = FALSE
+    )
+  }
+  differs <- function(a, b) {
+    scale <- max(abs(b), 0, na.rm = TRUE)
+    anyNA(a) || max(abs(a - b)) > REBUILD_TOL * (1 + scale)
+  }
+
+  y <- as.matrix(model_data[["outcome"]])
+  fitted <- as.matrix(fitted)
+  resid <- as.matrix(resid)
+  if (nrow(y) != nrow(fitted)) {
+    refuse(paste0(nrow(y), " rows where the fit used ", nrow(fitted)))
+  }
+  if (!is.numeric(y) || differs(y, fitted + resid)) refuse("a different outcome")
+
+  w <- model_data[["weights"]]
+  w_fit <- object[["weights"]]
+  if (is.null(w) != is.null(w_fit) || (!is.null(w) && differs(w, w_fit))) {
+    refuse("different weights")
+  }
+
+  coefs <- as.matrix(coef(object))
+  kept <- rownames(coefs)[!is.na(coefs[, 1])]
+  is_iv <- inherits(object, "iv_robust")
+  X <- if (is_iv) {
+    model_data[["design_matrix"]]
+  } else {
+    model.matrix(
+      delete.response(object[["terms"]]),
+      model_data[["model_frame"]],
+      contrasts.arg = object[["contrasts"]]
+    )
+  }
+  if (!is.null(object[["scaled_center"]])) X <- lin_design(object, X)
+  if (!all(kept %in% colnames(X))) refuse("different regressors")
+  X <- X[, kept, drop = FALSE]
+  unexplained <- fitted - X %*% coefs[kept, , drop = FALSE]
+  fes <- isTRUE(object[["fes"]])
+  if (fes) {
+    if (is.null(model_data[["fixed_effects"]])) refuse("different fixed effects")
+    unexplained <- demean_matrix_by_fes(unexplained, model_data)
+  }
+  if (differs(unexplained + fitted, fitted)) {
+    refuse(if (fes) "different regressors or fixed effects" else "different regressors")
+  }
+
+  if (is_iv) {
+    Z <- model_data[["instrument_matrix"]]
+    if (fes) {
+      X <- demean_matrix_by_fes(X, model_data)
+      Z <- demean_matrix_by_fes(Z, model_data)
+    }
+    first <- if (is.null(w)) lm.fit(Z, X) else lm.wfit(Z, X, w)
+    X_hat <- as.matrix(first[["fitted.values"]])
+    sw <- if (is.null(w)) 1 else sqrt(w)
+    moments <- crossprod(X_hat * sw, resid * sw)
+    bound <- sqrt(outer(colSums((X_hat * sw)^2), colSums((resid * sw)^2)))
+    if (any(abs(moments) > sqrt(REBUILD_TOL) * (bound + .Machine$double.eps))) {
+      refuse("different instruments")
+    }
+  }
+  invisible(NULL)
+}
+
+REBUILD_TOL <- 1e-8
 
 # With `data` the design is built from that data, as model.matrix.lm() does;
 # ignoring it returned the fit's own rows (insight's get_datagrid() test).
