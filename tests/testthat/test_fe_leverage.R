@@ -161,15 +161,41 @@ test_that("CR2 with one FE factor matches the dummy expansion", {
   expect_same(unname(fe$df), unname(dum$df[c("x", "z")]))
 })
 
-test_that("weighted CR2 with FE is still refused, as in 1.0.6", {
+test_that("weighted CR2 and CR3 with FE equal the explicit dummies", {
+  # 1.0.6 and 2.0 refused this; the full-design inverse was rebuilt from the
+  # w-scaled design, X'W^2X, and lifting the refusal alone was 0.2 to 2% off.
   d <- configs$balanced
   d$cl <- factor(rep(1:10, length.out = nrow(d)))
   d$w  <- runif(nrow(d), 1, 2)
-  expect_error(
-    lm_robust(y ~ x + z, fixed_effects = ~ g, clusters = cl, weights = w,
-              data = d, se_type = "CR2"),
-    "cannot be combined with `weights`"
-  )
+  d$h  <- factor(rep(1:3, length.out = nrow(d)))
+  for (st in c("CR2", "CR3")) {
+    fe  <- lm_robust(y ~ x + z, fixed_effects = ~ g, clusters = cl, weights = w,
+                     data = d, se_type = st)
+    dum <- lm_robust(y ~ x + z + g, clusters = cl, weights = w, data = d,
+                     se_type = st)
+    expect_equal(unname(fe$std.error), unname(dum$std.error[c("x", "z")]),
+                 tolerance = 1e-9)
+    expect_equal(unname(fe$df), unname(dum$df[c("x", "z")]), tolerance = 1e-9)
+    # Two factors: the rank test drops a dummy column, and the unweighted
+    # design has to be compacted with it.
+    fe2  <- lm_robust(y ~ x + z, fixed_effects = ~ g + h, clusters = cl,
+                      weights = w, data = d, se_type = st)
+    dum2 <- lm_robust(y ~ x + z + g + h, clusters = cl, weights = w, data = d,
+                      se_type = st)
+    expect_equal(unname(fe2$std.error), unname(dum2$std.error[c("x", "z")]),
+                 tolerance = 1e-9)
+    expect_equal(unname(fe2$df), unname(dum2$df[c("x", "z")]), tolerance = 1e-9)
+    # A real first stage; the configs' z barely moves x.
+    di <- d
+    di$x <- di$z + rnorm(nrow(di))
+    ivf <- iv_robust(y ~ x | z, fixed_effects = ~ g + h, clusters = cl,
+                     weights = w, data = di, se_type = st)
+    ivd <- iv_robust(y ~ x + g + h | z + g + h, clusters = cl, weights = w,
+                     data = di, se_type = st)
+    expect_equal(unname(ivf$std.error), unname(ivd$std.error["x"]),
+                 tolerance = 1e-9)
+    expect_equal(unname(ivf$df), unname(ivd$df["x"]), tolerance = 1e-9)
+  }
 })
 
 test_that("the clustered FE default warns rather than switching silently", {

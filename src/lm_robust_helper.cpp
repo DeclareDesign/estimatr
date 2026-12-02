@@ -124,8 +124,17 @@ OrderedQR orderedQR(const Eigen::MatrixXd& X_scaled,
 }
 
 // Gets padded UtU matrix (where U = cbind(X, FE_dummies))
+//
+// `U`, when given, is the unweighted design of a weighted CR2 or CR3 fit. X then
+// arrives scaled by w rather than sqrt(w), as the CR adjustment needs, so X'X
+// would be X'W^2X; the inverse is taken of U'X = X'WX instead, over the columns
+// the rank test on X keeps, and U is compacted with X so the two stay aligned.
+// Without this the weighted fixed-effects CR2 standard errors were 0.2 to 2%
+// off the same model with the dummies written out, which is why the
+// combination used to be refused.
 Eigen::MatrixXd getMeatXtX(Eigen::Map<Eigen::MatrixXd>& X,
-                           const Eigen::MatrixXd& XtX_inv) {
+                           const Eigen::MatrixXd& XtX_inv,
+                           Eigen::MatrixXd* U = nullptr) {
   // Read off X before the compaction below rewrites it.
   const Eigen::VectorXd scales = columnScales(X);
   // The same rank criterion lm_solver() uses, order preservation and
@@ -146,6 +155,18 @@ Eigen::MatrixXd getMeatXtX(Eigen::Map<Eigen::MatrixXd>& X,
   for (Eigen::Index i = 0; i < r; ++i) kept(i) = scales(qr.keep(i));
   Eigen::MatrixXd meatXtX_inv =
     kept.asDiagonal() * (R_inv * R_inv.transpose()) * kept.asDiagonal();
+
+  if (U != nullptr) {
+    Eigen::MatrixXd Xk(X.rows(), r), Uk(U->rows(), r);
+    for (Eigen::Index i = 0; i < r; ++i) {
+      Xk.col(i) = X.col(qr.keep(i));
+      Uk.col(i) = U->col(qr.keep(i));
+    }
+    const Eigen::MatrixXd UtX = Uk.transpose() * Xk;
+    meatXtX_inv = (0.5 * (UtX + UtX.transpose())).ldlt()
+      .solve(Eigen::MatrixXd::Identity(r, r));
+    *U = Uk;
+  }
 
   // Compacting X by removing the tossed columns one at a time is only correct
   // in DESCENDING index order: each left shift moves every column to the right
@@ -433,7 +454,12 @@ List lm_variance(Eigen::Map<Eigen::MatrixXd>& X,
       if (X.cols() > r) {
         // The dummies were expanded into X, so the QR reveals the true rank
         // and the meat is read off the full design.
-        meatXtX_inv = getMeatXtX(X, XtX_inv);
+        if (cr_adj && Xunweighted.isNotNull()) {
+          Xoriginal = Rcpp::as<Eigen::Map<Eigen::MatrixXd> >(Xunweighted);
+          meatXtX_inv = getMeatXtX(X, XtX_inv, &Xoriginal);
+        } else {
+          meatXtX_inv = getMeatXtX(X, XtX_inv);
+        }
         meat_cols = meatXtX_inv.cols();
       } else {
         // The meat is the plain r-by-r XtX_inv and X carries only its r
@@ -542,8 +568,9 @@ List lm_variance(Eigen::Map<Eigen::MatrixXd>& X,
       // clustered
 
       if (cr_adj) {
-        Xoriginal.resize(n, r);
-        if (Xunweighted.isNotNull()) {
+        if (Xoriginal.size() > 0) {
+          // Already read and compacted alongside X by getMeatXtX().
+        } else if (Xunweighted.isNotNull()) {
           Xoriginal = Rcpp::as<Eigen::Map<Eigen::MatrixXd> >(Xunweighted);
         } else {
           Xoriginal = X;

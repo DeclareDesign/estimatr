@@ -838,18 +838,11 @@ check_se_type <- function(se_type, clustered, has_fe = FALSE,
   # CR2 is the one case left that has to materialise the dummies: it needs the
   # whole per-cluster block of the hat matrix, which does not decompose.
   if (has_fe && se_type %in% c("HC2", "HC3", "CR2", "CR3")) {
-    # 1.0.6 refused this combination too: the CR2 adjustment needs the design
-    # weighted by w rather than by sqrt(w), and the absorbed dummies are not
-    # carried in a form that supports it.
-    if (se_type %in% c("CR2", "CR3") && weighted) {
-      stop(
-        "`se_type = \"", se_type, "\"` cannot be combined with `weights` and ",
-        "`fixed_effects`.\nUse `se_type = \"stata\"`, or replace ",
-        "`fixed_effects` with explicit dummies:\n",
-        "  lm_robust(y ~ x + factor(fe_var), weights = w, clusters = cl, ",
-        "se_type = \"", se_type, "\")"
-      )
-    }
+    # 1.0.6 refused CR2 and CR3 with weights and fixed effects, and so did
+    # 2.0: the adjustment needs the design scaled by w, and the full-design
+    # inverse was rebuilt from that same matrix, giving (X'W^2X)^-1. The C++
+    # now inverts X'WX from the unweighted design (getMeatXtX), and the result
+    # matches the explicit-dummy fit.
     if (!fe_dummies) {
       stop(
         "`se_type = \"", se_type, "\"` requires hat values from the full ",
