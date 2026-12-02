@@ -1176,6 +1176,39 @@ test_that("with zero weights, sandwich's estimators are lm()'s on the positive-w
   expect_identical(nrow(model.matrix(fit)), nrow(model.matrix(lm(y ~ x + f, data = d, weights = w))))
 })
 
+test_that("vcovHC() keeps estimatr's bread when clubSandwich's methods are registered", {
+  skip_if_not_installed("sandwich")
+  skip_if_not_installed("clubSandwich")
+  # Attaching clubSandwich 0.7.0 puts its bread() over estimatr's, and on a fit
+  # with a zero weight it recycled the full-length weights against the
+  # positive-weight design: a wrong vcovHC() with only a recycling warning.
+  # Later clubSandwich versions no longer define these methods.
+  skip_if_not(exists("bread.lm_robust", envir = asNamespace("clubSandwich"), inherits = FALSE) &&
+                exists("bread.iv_robust", envir = asNamespace("clubSandwich"), inherits = FALSE),
+              "clubSandwich defines no bread() for estimatr's classes")
+  ns <- asNamespace("sandwich")
+  ours <- lapply(c("lm_robust", "iv_robust"), getS3method, f = "bread", envir = ns)
+  for (cls in c("lm_robust", "iv_robust")) {
+    registerS3method("bread", cls, get(paste0("bread.", cls), envir = asNamespace("clubSandwich")), envir = ns)
+  }
+  on.exit({
+    registerS3method("bread", "lm_robust", ours[[1]], envir = ns)
+    registerS3method("bread", "iv_robust", ours[[2]], envir = ns)
+  })
+  d <- methods_422_data()
+  dp <- na.omit(d[d$w > 0, c("y", "x", "z", "f", "w")])
+  fit <- lm_robust(y ~ x + f, data = d, weights = w)
+  ref <- lm(y ~ x + f, data = dp, weights = w)
+  iv <- iv_robust(y ~ x | z, data = d, weights = w)
+  iv_ref <- iv_robust(y ~ x | z, data = dp, weights = w)
+  for (type in c("HC0", "HC2", "HC3")) {
+    expect_no_warning(v <- sandwich::vcovHC(fit, type = type))
+    expect_equal(v, sandwich::vcovHC(ref, type = type), tolerance = METH_TOL, info = type)
+    expect_no_warning(v <- sandwich::vcovHC(iv, type = type))
+    expect_equal(v, sandwich::vcovHC(iv_ref, type = type), tolerance = METH_TOL, info = type)
+  }
+})
+
 test_that("augment() keeps the call's variables on an lm_lin fit", {
   d <- methods_422_data()
   out <- augment(lm_lin(y ~ z, ~ x, data = d))
@@ -1241,11 +1274,14 @@ test_that("#422: na.action() is lm's and ivreg's on fits that drop rows", {
   d$cl[10] <- NA
   d$w[20] <- NA
   ref <- na.action(na.omit(d[c("y", "x", "z", "cl", "w")]))
-  expect_identical(lm_robust(y ~ x + z, d, weights = w, clusters = cl)[["na.action"]], ref)
-  expect_identical(lm_lin(y ~ z, ~ x, d, weights = w, clusters = cl)[["na.action"]], ref)
-  expect_identical(iv_robust(y ~ x | z, d, weights = w, clusters = cl)[["na.action"]], ref)
+  # Each fit also warns that it dropped rows missing only a cluster, weight, or
+  # fixed effect; that warning is tested elsewhere, and here it is expected.
+  quiet <- function(e) suppressWarnings(e)
+  expect_identical(quiet(lm_robust(y ~ x + z, d, weights = w, clusters = cl))[["na.action"]], ref)
+  expect_identical(quiet(lm_lin(y ~ z, ~ x, d, weights = w, clusters = cl))[["na.action"]], ref)
+  expect_identical(quiet(iv_robust(y ~ x | z, d, weights = w, clusters = cl))[["na.action"]], ref)
   expect_identical(
-    lm_robust(y ~ x, d, fixed_effects = ~ cl)[["na.action"]],
+    quiet(lm_robust(y ~ x, d, fixed_effects = ~ cl))[["na.action"]],
     na.action(lm(y ~ x + factor(cl), d))
   )
   expect_identical(na.action(lm(y ~ x, d)), na.action(ivreg::ivreg(y ~ x | z, data = d)))
