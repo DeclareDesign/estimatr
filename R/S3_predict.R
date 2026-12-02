@@ -589,18 +589,23 @@ estfun.iv_robust <- function(x, ...) {
   estfun_from(sqrtw_design(x, "estfun()"), x)
 }
 
+# Both vcovHC() methods hand sandwich() estimatr's own bread rather than the
+# bread() generic: attaching clubSandwich registers its bread.lm_robust() and
+# bread.iv_robust() over these, and on a fit with a zero weight that bread
+# recycles the full-length weights against the positive-weight design.
+#
 # ivreg's vcovHC.ivreg: meatHC() recovers the residuals as estfun() divided by
 # model.matrix(), which holds only when the latter is the projected regressors.
 #' @exportS3Method sandwich::vcovHC
 vcovHC.iv_robust <- function(x, ...) {
   class(x) <- c(if (isTRUE(x[["fes"]])) "estimatr_absorbed" else "iv_robust_projected", class(x))
-  sandwich::vcovHC.default(positive_weight_rows(x), ...)
+  sandwich::vcovHC.default(positive_weight_rows(x), bread. = bread.iv_robust, ...)
 }
 
 #' @exportS3Method sandwich::vcovHC
 vcovHC.lm_robust <- function(x, ...) {
   if (isTRUE(x[["fes"]])) class(x) <- c("estimatr_absorbed", class(x))
-  sandwich::vcovHC.default(positive_weight_rows(x), ...)
+  sandwich::vcovHC.default(positive_weight_rows(x), bread. = bread.lm_robust, ...)
 }
 
 # meatHC() recovers the residuals as estfun() divided by model.matrix(), so
