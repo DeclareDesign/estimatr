@@ -686,3 +686,36 @@ test_that("an instrument the fixed effects absorb identifies nothing (#434)", {
   expect_equal(coef(m)[["e"]], reference$coefficients[["e"]])
   expect_equal(m$std.error[["e"]], reference$std.error[["e"]])
 })
+
+test_that("a regressor absorbed jointly by three or four factors is dropped in any order (#434)", {
+  # `x` is a sum of level effects of every factor, so no single factor absorbs
+  # it and only the full set does. Every factor order must drop it and leave
+  # the fit for `z` as it is without `x`.
+  set.seed(343)
+  n <- 400
+  for (k in 3:4) {
+    fe_names <- paste0("f", seq_len(k))
+    d <- as.data.frame(lapply(
+      stats::setNames(fe_names, fe_names),
+      function(f) factor(sample(1:8, n, replace = TRUE))
+    ))
+    d$g <- sample(1:30, n, replace = TRUE)
+    d$z <- rnorm(n)
+    d$y <- rnorm(n) + 0.2 * d$z
+    d$x <- Reduce(`+`, lapply(fe_names, function(f) rnorm(8)[d[[f]]]))
+
+    fe_formula <- function(order) stats::reformulate(order)
+    reference <- lm_robust(
+      y ~ z, data = d, fixed_effects = fe_formula(fe_names), clusters = g, se_type = "CR2"
+    )
+    orders <- list(fe_names, rev(fe_names), c(fe_names[-1], fe_names[1]))
+    for (order in orders) {
+      m <- suppressMessages(lm_robust(
+        y ~ z + x, data = d, fixed_effects = fe_formula(order), clusters = g, se_type = "CR2"
+      ))
+      expect_true(is.na(coef(m)[["x"]]))
+      expect_equal(m$std.error[["z"]], reference$std.error[["z"]])
+      expect_equal(m$df[["z"]], reference$df[["z"]])
+    }
+  }
+})
