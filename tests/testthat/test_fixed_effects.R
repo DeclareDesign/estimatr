@@ -590,3 +590,132 @@ test_that("a fixed-effects formula held in a variable is the one the methods use
     estimatr:::model.frame.lm_robust(direct)[["g"]]
   )
 })
+
+test_that("a regressor the fixed effects absorb is dropped in any factor order (#434)", {
+  # Ryan Briggs's example from #434, seed and all, so the numbers there can be
+  # checked against this test. `x` is constant within levels of `b`, so it is
+  # absorbed by `fixed_effects = ~ a + b` in either order. Sweeping `a` first
+  # used to leave it as ~1e-9 residue that the rank test kept as a predictor,
+  # and the CR2 degrees of freedom for `z` fell from 15.2 to 0.17.
+  set.seed(11)
+  n <- 240
+  d <- data.frame(
+    y = rnorm(n),
+    a = factor(sample(1:10, n, replace = TRUE)),
+    b = factor(sample(1:10, n, replace = TRUE)),
+    g = sample(1:20, n, replace = TRUE),
+    z = rnorm(n)
+  )
+  d$x <- as.numeric(as.integer(d$b) > 5)
+  d$y <- d$y + 0.15 * d$z
+  d$w <- runif(n, 0.5, 2)
+
+  fit <- function(formula, fe, weights = NULL) {
+    d$wt <- weights
+    suppressMessages(lm_robust(
+      formula, data = d, clusters = g, fixed_effects = fe, se_type = "CR2",
+      weights = if (is.null(weights)) NULL else wt
+    ))
+  }
+
+  for (weights in list(NULL, d$w)) {
+    reference <- fit(y ~ z, ~ a + b, weights)
+    for (formula in c(y ~ x + z, y ~ z + x)) {
+      for (fe in c(~ a + b, ~ b + a)) {
+        m <- fit(formula, fe, weights)
+        expect_true(is.na(coef(m)[["x"]]))
+        expect_equal(m$std.error[["z"]], reference$std.error[["z"]])
+        expect_equal(m$df[["z"]], reference$df[["z"]])
+      }
+    }
+  }
+})
+
+test_that("an absorbed regressor costs no residual degree of freedom (#434)", {
+  # The same residue under HC2 without clusters left the residual df one short
+  # and moved the standard error, so the bug was never specific to CR2. The
+  # regressor here takes arbitrary values, not 0 and 1.
+  set.seed(343)
+  n <- 300
+  d <- data.frame(
+    y = rnorm(n),
+    a = factor(sample(1:12, n, replace = TRUE)),
+    b = factor(sample(1:9, n, replace = TRUE)),
+    z = rnorm(n),
+    w = runif(n, 0.3, 3)
+  )
+  d$x <- rnorm(9)[d$b]
+
+  reference <- lm_robust(y ~ z, data = d, fixed_effects = ~ a + b, weights = w)
+  m <- suppressMessages(
+    lm_robust(y ~ z + x, data = d, fixed_effects = ~ a + b, weights = w)
+  )
+  expect_true(is.na(coef(m)[["x"]]))
+  expect_equal(m$df[["z"]], reference$df[["z"]])
+  expect_equal(m$std.error[["z"]], reference$std.error[["z"]])
+})
+
+test_that("an instrument the fixed effects absorb identifies nothing (#434)", {
+  # An absorbed instrument used to survive demeaning as rounding residue, and
+  # with no other instrument iv_robust() returned an estimate identified by
+  # that residue alone. With a second, real instrument the residue was nearly
+  # harmless, and the fit must match the one that leaves it out.
+  set.seed(343)
+  n <- 300
+  d <- data.frame(
+    a = factor(sample(1:12, n, replace = TRUE)),
+    b = factor(sample(1:9, n, replace = TRUE)),
+    g = sample(1:25, n, replace = TRUE),
+    z = rnorm(n)
+  )
+  d$zb <- rnorm(9)[d$b] + 0.1
+  d$e <- d$z + rnorm(n)
+  d$y <- rnorm(n) + 0.2 * d$e
+
+  m <- suppressMessages(suppressWarnings(
+    iv_robust(y ~ e | zb, data = d, fixed_effects = ~ a + b, clusters = g, se_type = "CR2")
+  ))
+  expect_true(is.na(coef(m)[["e"]]))
+
+  reference <- iv_robust(
+    y ~ e | z, data = d, fixed_effects = ~ a + b, clusters = g, se_type = "CR2"
+  )
+  m <- suppressMessages(suppressWarnings(
+    iv_robust(y ~ e | z + zb, data = d, fixed_effects = ~ a + b, clusters = g, se_type = "CR2")
+  ))
+  expect_equal(coef(m)[["e"]], reference$coefficients[["e"]])
+  expect_equal(m$std.error[["e"]], reference$std.error[["e"]])
+})
+
+test_that("a regressor absorbed jointly by three or four factors is dropped in any order (#434)", {
+  # `x` is a sum of level effects of every factor, so no single factor absorbs
+  # it and only the full set does. Every factor order must drop it and leave
+  # the fit for `z` as it is without `x`.
+  set.seed(343)
+  n <- 400
+  for (k in 3:4) {
+    fe_names <- paste0("f", seq_len(k))
+    d <- as.data.frame(lapply(
+      stats::setNames(fe_names, fe_names),
+      function(f) factor(sample(1:8, n, replace = TRUE))
+    ))
+    d$g <- sample(1:30, n, replace = TRUE)
+    d$z <- rnorm(n)
+    d$y <- rnorm(n) + 0.2 * d$z
+    d$x <- Reduce(`+`, lapply(fe_names, function(f) rnorm(8)[d[[f]]]))
+
+    fe_formula <- function(order) stats::reformulate(order)
+    reference <- lm_robust(
+      y ~ z, data = d, fixed_effects = fe_formula(fe_names), clusters = g, se_type = "CR2"
+    )
+    orders <- list(fe_names, rev(fe_names), c(fe_names[-1], fe_names[1]))
+    for (order in orders) {
+      m <- suppressMessages(lm_robust(
+        y ~ z + x, data = d, fixed_effects = fe_formula(order), clusters = g, se_type = "CR2"
+      ))
+      expect_true(is.na(coef(m)[["x"]]))
+      expect_equal(m$std.error[["z"]], reference$std.error[["z"]])
+      expect_equal(m$df[["z"]], reference$df[["z"]])
+    }
+  }
+})

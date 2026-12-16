@@ -308,6 +308,29 @@ fe_factors <- function(model_data) {
   stats::setNames(as.data.frame(out, stringsAsFactors = FALSE), colnames(codes))
 }
 
+# A column the fixed effects absorb entirely should demean to zero, and under a
+# single factor it does. Under several, alternating projections leave rounding
+# residue whose size depends on the order the factors are swept: a regressor
+# constant within the levels of `b` comes back exactly zero when `b` is swept
+# first and as ~1e-9 noise when `a` is (#434). The rank test then normalizes
+# that noise to unit length and keeps it as a predictor, and under CR2 the
+# Satterthwaite degrees of freedom collapse. stats::lm() with explicit dummies
+# compares each column's residual against its OWN norm before projection
+# (LINPACK dqrdc2, tol 1e-7), so the same test is applied here: a column whose
+# demeaned norm falls below 1e-7 of its original is set to exactly zero, and the
+# rank test downstream drops it as collinear. Norms are in the weighted metric
+# the fit uses.
+#' @noRd
+zero_absorbed_columns <- function(X_dm, X_orig, w, tol = 1e-7) {
+  if (!ncol(X_dm)) return(X_dm)
+  sw <- if (length(w)) sqrt(w) else 1
+  before <- sqrt(colSums((sw * X_orig)^2))
+  after <- sqrt(colSums((sw * X_dm)^2))
+  absorbed <- after <= tol * before
+  if (any(absorbed)) X_dm[, absorbed] <- 0
+  X_dm
+}
+
 # Demean outcome and design matrix by fixed effects (Frisch-Waugh-Lovell).
 # FE demeaning via alternating projections in C++ (demean_cpp in lm_robust_helper.cpp).
 # One-way FE converges in exactly 1 iteration; multi-way iterates to eps = 1e-8.
@@ -343,7 +366,7 @@ demean_fes <- function(model_data) {
     iters <- max(iters, attr(X_dm, "iterations"))
     attributes(X_dm) <- attributes(X_dm)[c("dim")]
     colnames(X_dm) <- colnames(X_sub)
-    X_dm
+    zero_absorbed_columns(X_dm, X_sub, w)
   } else {
     X_sub
   }
@@ -628,11 +651,13 @@ demean_matrix_by_fes <- function(mat, model_data) {
   has_int  <- !is.null(colnames(mat)) && "(Intercept)" %in% colnames(mat)
 
   orig_colnames <- colnames(mat)
+  mat_orig <- mat
   mat <- demean_cpp(mat, fe_codes, w)
   # demean_fes() has already warned about a failure to converge on the same
   # codes and weights, so this one only strips the bookkeeping.
   attributes(mat) <- attributes(mat)[c("dim")]
   colnames(mat) <- orig_colnames
+  mat <- zero_absorbed_columns(mat, mat_orig, w)
   if (has_int) mat <- mat[, colnames(mat) != "(Intercept)", drop = FALSE]
   mat
 }
