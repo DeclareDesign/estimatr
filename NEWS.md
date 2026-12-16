@@ -1,3 +1,11 @@
+# estimatr (development version)
+
+## Fixes
+
+### A regressor the fixed effects absorb is dropped whatever order the factors are given in
+
+Under two or more `fixed_effects` factors, a regressor constant within the levels of one of them demeaned to exactly zero when that factor was swept first and to rounding residue (about 1e-9) when it was not. The rank test kept the residue as a predictor, so `fixed_effects = ~ a + b` and `~ b + a` gave the same estimate with different standard errors under every `se_type`, a residual degrees of freedom one short, and under CR2 Satterthwaite degrees of freedom that fell from 15.2 to 0.17. In `iv_robust()`, an instrument the fixed effects absorb survived as the same residue, and an endogenous regressor with no other instrument came back with an estimate identified by rounding error alone instead of `NA`. A demeaned column whose norm is below 1e-7 of its norm before demeaning, the criterion `stats::lm()` applies with explicit dummies, is now zero and dropped as collinear, in `lm_robust()` and in the regressors and instruments of `iv_robust()`. Reported by Ryan Briggs in #434.
+
 # estimatr 2.1.0
 
 Behaviour changes to existing calls come first, then what is new, then fixes. The release adds `df_type` and `alternative`, the clustered `se_type` values `"CR3"` and `"stata_nested"`, an `lm_lin` class, and the stats and sandwich methods set out in `vignette("post-estimation-contract")`, and it changes the degrees of freedom of a weighted `difference_in_means()`.
