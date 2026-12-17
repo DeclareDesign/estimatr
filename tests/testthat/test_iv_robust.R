@@ -260,16 +260,58 @@ test_that("the robust over-identification test does not depend on instrument ord
   }, numeric(1))
   expect_equal(diff(range(by_order)), 0, tolerance = 1e-10)
 
-  # An endogenous regressor the instruments do not identify leaves no basis
-  # for the restrictions. The test had tested whichever instrument came first.
+})
+
+test_that("the over-identification test counts the restrictions the fit can test", {
+  # An endogenous regressor the instruments do not identify leaves no IV fit to
+  # test. Sargan's statistic was then n R^2 of y on the instruments, the
+  # reduced form, on one df too few; the score test tested whichever
+  # instrument came first.
+  set.seed(343)
   ff <- data.frame(a = rep(c(0, 1, 0), each = 50), b = rep(c(0, 0, 1), each = 50))
   ff$x <- rep(c(rep(1, 10), rep(0, 40)), 3)
   ff$y <- rnorm(150)
-  expect_warning(
-    ov <- suppressMessages(iv_robust(y ~ x | a + b, data = ff, diagnostics = TRUE)),
-    "as when an endogenous regressor is not identified"
-  )
-  expect_true(is.na(ov$diagnostic_overid_test[["value"]]))
+  for (ty in c("classical", "HC2")) {
+    expect_warning(
+      ov <- suppressMessages(iv_robust(y ~ x | a + b, data = ff, se_type = ty,
+                                       diagnostics = TRUE)),
+      "an endogenous regressor is not identified", label = ty
+    )
+    expect_true(all(is.na(ov$diagnostic_overid_test)), label = ty)
+  }
+
+  # Fewer instruments than endogenous regressors: the count was -1 df, with a
+  # "NaNs produced" warning under the classical test.
+  n <- 300
+  gg <- data.frame(z1 = rnorm(n), z2 = rnorm(n), z3 = rnorm(n))
+  gg$x1 <- gg$z1 + gg$z2 + rnorm(n)
+  gg$x2 <- gg$z1 + rnorm(n)
+  gg$y <- gg$x1 + 0.3 * gg$z3 + rnorm(n)
+  for (ty in c("classical", "HC2")) {
+    expect_warning(
+      ov <- suppressMessages(iv_robust(y ~ x1 + x2 | z1, data = gg, se_type = ty,
+                                       diagnostics = TRUE)),
+      "an endogenous regressor is not identified", label = ty
+    )
+    expect_true(all(is.na(ov$diagnostic_overid_test)), label = ty)
+  }
+
+  # An endogenous regressor dropped as collinear with another is not a
+  # regressor to identify: the test is the one on the model without it.
+  # Counting it ran the test on one df too few, or not at all.
+  gg$x1_double <- 2 * gg$x1
+  overid <- function(fml, ...) {
+    suppressMessages(iv_robust(fml, data = gg, diagnostics = TRUE, ...))$diagnostic_overid_test
+  }
+  for (ty in c("classical", "HC2")) {
+    expect_equal(overid(y ~ x1 + x1_double | z1 + z2 + z3, se_type = ty),
+                 overid(y ~ x1 | z1 + z2 + z3, se_type = ty),
+                 tolerance = 1e-10, label = ty)
+    expect_equal(overid(y ~ x1 + x1_double | z1 + z2, se_type = ty),
+                 overid(y ~ x1 | z1 + z2, se_type = ty),
+                 tolerance = 1e-10, label = ty)
+  }
+  expect_equal(unname(overid(y ~ x1 + x1_double | z1 + z2 + z3)[["df"]]), 2)
 })
 
 test_that("with weights, each diagnostic is the test on the weighted model under the fit's variance", {
