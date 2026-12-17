@@ -393,7 +393,28 @@ iv_robust <- function(formula,
     # HC0 or CR0 sandwich under every robust se_type, as Wooldridge and Stata
     # define it: the leverage and small-sample refinements correct a
     # coefficient covariance and have no counterpart in a score test.
-    wu_hausman_ftest_val <- wu_hausman_reg_ftest(model_data, first_stage_residuals, se_type, fe_args)
+    #
+    # When an endogenous regressor is not identified, zero_underidentified()
+    # has dropped it, and neither test describes the fit that is reported.
+    # Wu-Hausman compared OLS with every regressor against first-stage
+    # residuals for every regressor, the dropped one included: on
+    # `y ~ x1 + x2 | z1` it returned 0.36 where the reported fit, `y ~ x1 | z1`,
+    # gives 67.6. AER::ivreg and ivreg::ivreg return the same number as
+    # estimatr did; fixest refuses to fit the model. Both tests are NA here, with one warning; the
+    # first-stage F is kept, as it is what shows the regressor is not
+    # identified.
+    unidentified <- !identical(fitted_values, stage1[["fitted.values"]])
+    if (unidentified) {
+      warning(
+        "`diagnostic_endogeneity_test` and `diagnostic_overid_test` are NA: ",
+        "an endogenous regressor is not identified, so neither test describes ",
+        "the fit that is reported."
+      )
+      wu_hausman_ftest_val <- c(value = NA_real_, numdf = NA_real_,
+                                dendf = NA_real_, p.value = NA_real_)
+    } else {
+      wu_hausman_ftest_val <- wu_hausman_reg_ftest(model_data, first_stage_residuals, se_type, fe_args)
+    }
 
     # The restrictions are counted, not assumed: they are the directions the
     # excluded instruments add once the exogenous regressors and the
@@ -401,11 +422,10 @@ iv_robust <- function(formula,
     # regressors gave -1 df, and a "NaNs produced" warning, with fewer
     # instruments than regressors, and counted an endogenous regressor dropped
     # as collinear with another (x2 = 2 x), so the test ran on one df too few
-    # or not at all. When an endogenous regressor is not identified there is
-    # no 2SLS fit whose restrictions could be tested. Sargan's statistic is
-    # then n R^2 of y on the instruments, the reduced form: chi-squared on two
-    # df where one was reported, so it rejected 14% of the time at 0.05 with
-    # y pure noise. Both tests are now NA there.
+    # or not at all. When an endogenous regressor is not identified, Sargan's
+    # statistic was n R^2 of y on the instruments, the reduced form:
+    # chi-squared on two df where one was reported, so it rejected 14% of the
+    # time at 0.05 with y pure noise.
     restrictions <- overid_restrictions(
       model_data = model_data,
       exogenous = roles[["exogenous"]],
@@ -414,12 +434,7 @@ iv_robust <- function(formula,
     )
     n_restrictions <- ncol(restrictions)
 
-    if (!identical(fitted_values, stage1[["fitted.values"]])) {
-      warning(
-        "`diagnostic_overid_test` is NA: an endogenous regressor is not ",
-        "identified, so there is no IV fit whose overidentifying restrictions ",
-        "could be tested."
-      )
+    if (unidentified) {
       overid_chisqtest_val <- c(NA_real_, NA_real_, NA_real_)
     } else if (n_restrictions) {
       ss_residuals <- model_data$outcome - second_stage[["fitted.values"]]

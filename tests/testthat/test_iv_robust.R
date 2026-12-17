@@ -294,6 +294,10 @@ test_that("the over-identification test counts the restrictions the fit can test
       "an endogenous regressor is not identified", label = ty
     )
     expect_true(all(is.na(ov$diagnostic_overid_test)), label = ty)
+    # Wu-Hausman had compared against residuals for the dropped regressor
+    # too, so it did not test the fit that is reported, y ~ x1 | z1.
+    expect_true(all(is.na(ov$diagnostic_endogeneity_test)), label = ty)
+    expect_true(all(is.finite(ov$diagnostic_first_stage_fstatistic)), label = ty)
   }
 
   # An endogenous regressor dropped as collinear with another is not a
