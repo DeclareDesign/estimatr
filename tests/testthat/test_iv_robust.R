@@ -212,6 +212,66 @@ test_that("a clustered over-identification test sums the score's variance within
   expect_true(is.na(ov[["value"]]))
 })
 
+test_that("the robust over-identification test does not depend on instrument order (#436)", {
+  # The test residualized the first m excluded instruments by position. Here
+  # take-up is equal in the control and b arms, so xhat is exactly
+  # 0.2 + 0.6 a and residualizing `a` left only rounding error: `a + b` gave
+  # p = 0.107 and `b + a` gave 0.00048. The reference residualizes `b`, the
+  # instrument that still varies once xhat is fixed.
+  dd <- data.frame(arm = rep(0:2, each = 100))
+  dd$a <- as.integer(dd$arm == 1)
+  dd$b <- as.integer(dd$arm == 2)
+  dd$x <- as.integer(rep(1:100, 3) <= rep(c(20, 80, 20), each = 100))
+  dd$g <- rep(1:30, 10)
+  set.seed(343)
+  dd$y <- dd$x + 0.6 * dd$b + rnorm(300)
+  dd$wt <- runif(300, 0.5, 2)
+
+  xhat <- qr.fitted(qr(cbind(1, dd$a, dd$b)), cbind(1, dd$x))
+  u <- as.vector(dd$y - cbind(1, dd$x) %*% qr.coef(qr(xhat), dd$y))
+  k <- qr.resid(qr(xhat), dd$b) * u
+  by_definition <- sum(k)^2 / sum(k^2)
+  by_definition_cl <- sum(k)^2 / sum(rowsum(k, dd$g)^2)
+
+  overid <- function(fml, ...) {
+    iv_robust(fml, data = dd, diagnostics = TRUE, ...)$diagnostic_overid_test[["value"]]
+  }
+  for (fml in list(y ~ x | a + b, y ~ x | b + a)) {
+    lab <- deparse(fml)
+    expect_equal(overid(fml, se_type = "HC2"), by_definition, tolerance = 1e-10, label = lab)
+    expect_equal(overid(fml, clusters = g, se_type = "CR2"), by_definition_cl,
+                 tolerance = 1e-10, label = lab)
+  }
+  expect_equal(overid(y ~ x | a + b, weights = wt, clusters = g),
+               overid(y ~ x | b + a, weights = wt, clusters = g), tolerance = 1e-10)
+
+  # Two restrictions: every order of three instruments gives one statistic,
+  # weighted and clustered as well.
+  set.seed(343)
+  n <- 400
+  ee <- data.frame(z1 = rnorm(n), z2 = rnorm(n), z3 = rnorm(n), w = rnorm(n),
+                   wt = runif(n, 0.5, 2), g = rep(1:40, 10))
+  ee$x <- ee$z1 + 0.5 * ee$z2 + rnorm(n)
+  ee$y <- ee$x + ee$w + 0.3 * ee$z3 + rnorm(n)
+  orders <- list(c(1, 2, 3), c(1, 3, 2), c(2, 1, 3), c(2, 3, 1), c(3, 1, 2), c(3, 2, 1))
+  by_order <- vapply(orders, function(o) {
+    fml <- as.formula(paste("y ~ x + w | w +", paste0("z", o, collapse = " + ")))
+    iv_robust(fml, data = ee, weights = wt, clusters = g, diagnostics = TRUE)$diagnostic_overid_test[["value"]]
+  }, numeric(1))
+  expect_equal(diff(range(by_order)), 0, tolerance = 1e-10)
+
+  # An endogenous regressor the instruments do not identify leaves no basis
+  # for the restrictions. The test had tested whichever instrument came first.
+  ff <- data.frame(a = rep(c(0, 1, 0), each = 50), b = rep(c(0, 0, 1), each = 50))
+  ff$x <- rep(c(rep(1, 10), rep(0, 40)), 3)
+  ff$y <- rnorm(150)
+  expect_warning(
+    ov <- suppressMessages(iv_robust(y ~ x | a + b, data = ff, diagnostics = TRUE)),
+    "as when an endogenous regressor is not identified"
+  )
+  expect_true(is.na(ov$diagnostic_overid_test[["value"]]))
+})
+
 test_that("with weights, each diagnostic is the test on the weighted model under the fit's variance", {
   # estimatr 1.0.6 returned NA for a weighted over-identification test silently.
   # Each statistic is now the unweighted one on the weighted fit's transformed
