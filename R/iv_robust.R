@@ -384,8 +384,6 @@ iv_robust <- function(formula,
       (model_data$design_matrix - stage1[["fitted.values"]])[, endog, drop = FALSE]
     colnames(first_stage_residuals) <- paste0("resid_", endog)
 
-    extra_instruments <- ncol(roles[["excluded"]]) - length(endog)
-
     # With weights, every diagnostic is the textbook test on the model with each
     # row multiplied by sqrt(w). The first-stage F and Wu-Hausman tests are
     # Wald tests under the fit's own se_type, so a classical one is valid
@@ -395,32 +393,65 @@ iv_robust <- function(formula,
     # HC0 or CR0 sandwich under every robust se_type, as Wooldridge and Stata
     # define it: the leverage and small-sample refinements correct a
     # coefficient covariance and have no counterpart in a score test.
-    wu_hausman_ftest_val <- wu_hausman_reg_ftest(model_data, first_stage_residuals, se_type, fe_args)
+    #
+    # When an endogenous regressor is not identified, zero_underidentified()
+    # has dropped it, and neither test describes the fit that is reported.
+    # Wu-Hausman compared OLS with every regressor against first-stage
+    # residuals for every regressor, the dropped one included: on
+    # `y ~ x1 + x2 | z1` it returned 0.36 where the reported fit, `y ~ x1 | z1`,
+    # gives 67.6. AER::ivreg and ivreg::ivreg return the same number as
+    # estimatr did; fixest refuses to fit the model. Both tests are NA here, with one warning; the
+    # first-stage F is kept, as it is what shows the regressor is not
+    # identified.
+    unidentified <- !identical(fitted_values, stage1[["fitted.values"]])
+    if (unidentified) {
+      warning(
+        "`diagnostic_endogeneity_test` and `diagnostic_overid_test` are NA: ",
+        "an endogenous regressor is not identified, so neither test describes ",
+        "the fit that is reported."
+      )
+      wu_hausman_ftest_val <- c(value = NA_real_, numdf = NA_real_,
+                                dendf = NA_real_, p.value = NA_real_)
+    } else {
+      wu_hausman_ftest_val <- wu_hausman_reg_ftest(model_data, first_stage_residuals, se_type, fe_args)
+    }
 
-    if (extra_instruments) {
+    # The restrictions are counted, not assumed: they are the directions the
+    # excluded instruments add once the exogenous regressors and the
+    # first-stage fits are held fixed. Counting instruments minus endogenous
+    # regressors gave -1 df, and a "NaNs produced" warning, with fewer
+    # instruments than regressors, and counted an endogenous regressor dropped
+    # as collinear with another (x2 = 2 x), so the test ran on one df too few
+    # or not at all. When an endogenous regressor is not identified, Sargan's
+    # statistic was n R^2 of y on the instruments, the reduced form:
+    # chi-squared on two df where one was reported, so it rejected 14% of the
+    # time at 0.05 with y pure noise.
+    restrictions <- overid_restrictions(
+      model_data = model_data,
+      exogenous = roles[["exogenous"]],
+      excluded = roles[["excluded"]],
+      first_stage_fits = first_stage_fits
+    )
+    n_restrictions <- ncol(restrictions)
+
+    if (unidentified) {
+      overid_chisqtest_val <- c(NA_real_, NA_real_, NA_real_)
+    } else if (n_restrictions) {
       ss_residuals <- model_data$outcome - second_stage[["fitted.values"]]
 
-      if (se_type == "classical") {
-        overid_chisq_val <- sargan_chisq(model_data, ss_residuals)
+      overid_chisq_val <- if (se_type == "classical") {
+        sargan_chisq(model_data, ss_residuals)
       } else {
-        overid_chisq_val <- wooldridge_score_chisq(
-          model_data = model_data,
-          exogenous = roles[["exogenous"]],
-          excluded = roles[["excluded"]],
-          ss_residuals = ss_residuals,
-          first_stage_fits = first_stage_fits,
-          n_restrictions = extra_instruments
-        )
+        wooldridge_score_chisq(model_data, restrictions, ss_residuals)
       }
 
       overid_chisqtest_val <- c(
         overid_chisq_val,
-        extra_instruments,
-        pchisq(overid_chisq_val, extra_instruments, lower.tail = FALSE)
+        n_restrictions,
+        pchisq(overid_chisq_val, n_restrictions, lower.tail = FALSE)
       )
-
     } else {
-      overid_chisqtest_val <- c(NA_real_, extra_instruments, NA_real_)
+      overid_chisqtest_val <- c(NA_real_, 0, NA_real_)
     }
     names(overid_chisqtest_val) <- c("value", "df", "p.value")
 
@@ -701,39 +732,23 @@ sargan_chisq <- function(model_data, ss_residuals) {
 # over-identified fit with a non-classical `se_type` errored with "subscript out
 # of bounds" instead of returning either number.
 #
-# The score contributions k are the excluded instruments residualized on
-# [exogenous, xhat], times the structural residual. Wooldridge residualizes any
-# m of the excluded instruments, m the number of restrictions, and shows the
-# statistic does not depend on which m. That holds only when the chosen m
-# still vary once xhat is held fixed. Taking the first m by position (#436)
-# failed when the first was itself a linear function of xhat: on
-# `y ~ x | a + b` with take-up equal in the control and `b` arms, xhat is
-# exactly 0.2 + 0.6 a, the residualized `a` was rounding error, and the test
-# returned p = 0.107 where `y ~ x | b + a` returned 0.00048. Every excluded
-# instrument now goes into one pivoted QR behind [exogenous, xhat], at the
-# package's rank tolerance, and the columns of Q that the instruments add are
-# the residualized instruments: a basis of the same space whichever order the
-# instruments came in, and s' S^-1 s does not depend on the basis. When the
-# instruments add other than m dimensions beyond xhat, the restrictions have
-# no basis to test and the statistic is NA.
+# The directions to test: the excluded instruments residualized on
+# [exogenous, xhat]. Wooldridge residualizes any m of the excluded
+# instruments, m the number of restrictions, and shows the statistic does not
+# depend on which m. That holds only when the chosen m still vary once xhat is
+# held fixed. Taking the first m by position (#436) failed when the first was
+# itself a linear function of xhat: on `y ~ x | a + b` with take-up equal in
+# the control and `b` arms, xhat is exactly 0.2 + 0.6 a, the residualized `a`
+# was rounding error, and the test returned p = 0.107 where `y ~ x | b + a`
+# returned 0.00048. Every excluded instrument now goes into one pivoted QR
+# behind [exogenous, xhat], at the package's rank tolerance, and the columns
+# of Q that the instruments add are the residualized instruments: a basis of
+# the same space whichever order the instruments came in. Their number is the
+# number of restrictions.
 #
-# The statistic is s' S^-1 s, with s the sum of k and S its outer product
-# summed within clusters, or over observations when there are none.
-# Unclustered, that is n minus the residual sum of squares from regressing a
-# vector of ones on k, the form Wooldridge (1995) gives and Stata's
-# `estat overid` reports. estimatr 1.0.6 used that form for clustered fits as
-# well, which ignores the clustering.
-wooldridge_score_chisq <- function(model_data,
-                                    exogenous,
-                                    excluded,
-                                    ss_residuals,
-                                    first_stage_fits,
-                                    n_restrictions) {
-
-  # The QR is taken on the weighted fit's transformed data, rows scaled by
-  # sqrt(w), so Q already carries one sqrt(w) of each contribution and the
-  # structural residual carries the other: s sums w k and S sums w^2 k k', the
-  # weighting of the HC meat.
+# The QR is taken on the weighted fit's transformed data, rows scaled by
+# sqrt(w), so each column already carries one sqrt(w).
+overid_restrictions <- function(model_data, exogenous, excluded, first_stage_fits) {
   sw <- if (is.null(model_data$weights)) 1 else sqrt(model_data$weights)
   regressors <- cbind(
     model_data$design_matrix[, exogenous, drop = FALSE],
@@ -741,16 +756,23 @@ wooldridge_score_chisq <- function(model_data,
   )
   basis <- qr(sw * cbind(regressors, excluded), tol = 1e-7)
   added <- which(basis$pivot[seq_len(basis$rank)] > ncol(regressors))
-  if (length(added) != n_restrictions) {
-    warning(
-      "`diagnostic_overid_test` is NA: once the first-stage fitted values are ",
-      "held fixed, the excluded instruments do not leave exactly as many ",
-      "directions to test as there are overidentifying restrictions (",
-      n_restrictions, "), as when an endogenous regressor is not identified."
-    )
-    return(NA_real_)
-  }
-  kmat <- qr.Q(basis)[, added, drop = FALSE] * as.vector(sw * ss_residuals)
+  qr.Q(basis)[, added, drop = FALSE]
+}
+
+# The score contributions k are the directions from overid_restrictions()
+# times the structural residual, and s' S^-1 s does not depend on which basis
+# of those directions is used. The structural residual carries the second
+# sqrt(w), so s sums w k and S sums w^2 k k', the weighting of the HC meat.
+#
+# The statistic is s' S^-1 s, with s the sum of k and S its outer product
+# summed within clusters, or over observations when there are none.
+# Unclustered, that is n minus the residual sum of squares from regressing a
+# vector of ones on k, the form Wooldridge (1995) gives and Stata's
+# `estat overid` reports. estimatr 1.0.6 used that form for clustered fits as
+# well, which ignores the clustering.
+wooldridge_score_chisq <- function(model_data, restrictions, ss_residuals) {
+  sw <- if (is.null(model_data$weights)) 1 else sqrt(model_data$weights)
+  kmat <- restrictions * as.vector(sw * ss_residuals)
 
   cluster <- model_data[["cluster"]]
   kmat_sums <- if (is.null(cluster)) kmat else rowsum(kmat, cluster)
