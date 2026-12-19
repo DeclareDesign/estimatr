@@ -86,7 +86,13 @@ get_ci_mat <- function(object, level, ttest = TRUE) {
     rownames(cis) <- object$term
   }
 
-  colnames(cis) <- paste((1 - level) / 2 * c(100, -100) + c(0, 100), "%")
+  # A one-sided interval puts all of alpha in one tail.
+  tails <- switch(fit_alternative(object),
+    greater = c(1 - level[1], 1),
+    less = c(0, level[1]),
+    c((1 - level[1]) / 2, 1 - (1 - level[1]) / 2)
+  )
+  colnames(cis) <- paste(100 * tails, "%")
 
   return(cis)
 }

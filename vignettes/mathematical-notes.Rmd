@@ -723,7 +723,7 @@ with $C_j$ the complete-randomization expression evaluated on block $j$'s units,
 
 `condition_prs` takes an `ra_declaration` from `randomizr`, a named vector of marginal probabilities, or a matrix of per-unit probabilities. The choice is visible at the call site and it determines which variance you get.
 
-A declaration carries the block structure, the cluster structure, the per-unit marginals, and whether the randomization was simple or complete, which is exactly what the design-aware expressions above need. A bare probability vector carries only the marginals, so estimatr falls back to the simple-randomization bound, which is valid for any design and exact only for Bernoulli assignment. For a complete or blocked design it overstates the uncertainty.
+A declaration carries the block structure, the cluster structure, the per-unit marginals, and whether the randomization was simple or complete, which is exactly what the design-aware expressions above need. A bare probability vector carries only the marginals, so estimatr uses the simple-randomization bound, which assumes that units are assigned independently. Under any other design it can be too large or too small, and when clusters are assigned it is too small by a factor that grows with the size of the clusters.
 
 In 1.x the same distinction existed but was buried in which combination of five arguments happened to be supplied.
 
@@ -737,7 +737,7 @@ dat_ht <- data.frame(Y = rnorm(200) + 0.5 * Z, Z = Z)
 # The design-aware variance
 horvitz_thompson(Y ~ Z, data = dat_ht, condition_prs = decl)$std.error
 
-# The conservative bound, from the marginals alone
+# The Bernoulli bound, from the marginals alone
 horvitz_thompson(Y ~ Z, data = dat_ht,
                  condition_prs = c("0" = 0.6, "1" = 0.4))$std.error
 ```

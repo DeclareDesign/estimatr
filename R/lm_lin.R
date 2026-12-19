@@ -221,6 +221,15 @@ lm_lin <- function(formula,
   treatment <- design_matrix[, treat_col, drop = FALSE]
   design_mat_treatment <- colnames(design_matrix)[treat_col]
 
+  if (length(treat_col) > 1L && any(!(treatment %in% c(0, 1)))) {
+    stop(
+      "`lm_lin()` needs indicator columns for a factor treatment, and the ",
+      "contrasts of this one give ", paste(design_mat_treatment, collapse = ", "),
+      ". An ordered factor is coded with polynomial contrasts by default: ",
+      "pass `factor(z, ordered = FALSE)`, or use treatment contrasts."
+    )
+  }
+
   # Kept on the fit so predict() expands a numeric multi-valued treatment
   # against the levels seen here rather than whatever happens to appear in
   # `newdata`. NULL for a binary treatment and for a factor, where the design

@@ -31,14 +31,16 @@
 #'       requires the alternatives below. For fully custom designs, use
 #'       `declare_ra(permutation_matrix = perm)`.
 #'     \item A named numeric vector of marginal condition probabilities,
-#'       e.g. `c("0" = 0.4, "1" = 0.6)`. Uses the conservative
-#'       Young's simple-randomization variance bound, which is valid for
-#'       any design but exact only for Bernoulli (simple) randomization.
-#'       For complete or blocked designs this overstates uncertainty; use
-#'       an `ra_declaration` to get the tighter design-aware variance.
+#'       e.g. `c("0" = 0.4, "1" = 0.6)`. The variance is
+#'       Young's simple-randomization bound, which assumes each unit was
+#'       assigned independently of the others (Bernoulli randomization).
+#'       The probabilities say nothing about dependence between units, so
+#'       under any other design the bound can be too large or too small. It
+#'       is far too small when clusters were assigned: use an
+#'       `ra_declaration`.
 #'     \item A two-column matrix or data frame of per-unit probabilities with
-#'       columns named by condition labels. Same conservative Young's bound
-#'       as the named vector above.
+#'       columns named by condition labels. Same variance, and same assumption
+#'       of independent assignment, as the named vector above.
 #'   }
 #' @param condition1 (optional) Label of the control condition (first sorted condition
 #'   by default).
@@ -64,8 +66,8 @@
 #' set.seed(40)
 #' dat <- data.frame(y = rnorm(100), z = rep(0:1, 50))
 #'
-#' # A named vector of condition probabilities gives the conservative
-#' # simple-randomization bound, valid for any design
+#' # A named vector of condition probabilities gives the variance for
+#' # independent (Bernoulli) assignment
 #' horvitz_thompson(y ~ z, data = dat, condition_prs = c("0" = 0.5, "1" = 0.5))
 #'
 #' # Passing the randomization declaration instead is what buys the
@@ -172,6 +174,8 @@ horvitz_thompson <- function(formula,
   conds <- if (is.factor(Z)) levels(Z) else sort(unique(Z))
   if (is.null(condition1)) condition1 <- conds[1L]
   if (is.null(condition2)) condition2 <- conds[2L]
+  if (identical(as.character(condition1), as.character(condition2)))
+    stop("`condition1` and `condition2` must be different conditions.")
 
   in12 <- Z == condition1 | Z == condition2
   Y <- Y[in12]; Z <- Z[in12]
@@ -184,7 +188,7 @@ horvitz_thompson <- function(formula,
 
   # ---- resolve probabilities and design ----
 
-  prs <- ht_prs(cpr, condition1, condition2, row_idx, n_original, conds)
+  prs <- ht_prs(cpr, condition1, condition2, row_idx, n_original, conds, surv_idx)
 
   # Checked here, after every format has been turned into per-unit
   # probabilities, so one check covers them all. Probabilities outside [0, 1]
@@ -207,6 +211,23 @@ horvitz_thompson <- function(formula,
       " to ", impossible[impossible > 0][1L], " unit(s) observed in it, so ",
       "their inverse-probability weights are infinite. Check that the ",
       "probabilities belong to these data and this assignment.",
+      call. = FALSE
+    )
+  }
+
+  # The estimand averages both potential outcomes over every unit. A unit that
+  # could never have been in one of the conditions has an outcome there that no
+  # assignment reveals, so the estimator is biased for that average whatever
+  # the unit was observed in.
+  unsupported <- colSums(prs$all_units == 0, na.rm = TRUE)
+  if (any(unsupported > 0)) {
+    first <- which(unsupported > 0)[1L]
+    stop(
+      "`condition_prs` gives probability 0 of condition ",
+      c(condition1, condition2)[first], " to ", unsupported[first],
+      " unit(s), so the average effect over all units is not identified. ",
+      "Restrict the data, and the design, to units that could have been ",
+      "assigned to either condition.",
       call. = FALSE
     )
   }
@@ -275,10 +296,13 @@ horvitz_thompson <- function(formula,
 # Returns list(pi1, pi2, design, ...) where pi1/pi2 are per-unit vectors
 # for the in-study (condition1 or condition2) units, and design carries
 # whatever is needed for variance computation.
+# all_units holds both probabilities for every analysed unit (all_idx), those in
+# arms outside the contrast included, since the estimand averages over them.
 # row_idx: integer vector of original-data row indices for the in-study units.
 # Using original row indices (not model-frame logical) ensures correct
 # probability lookup from pm even when rows were dropped via na.omit.
-ht_prs <- function(cpr, condition1, condition2, row_idx, n_original, conditions) {
+ht_prs <- function(cpr, condition1, condition2, row_idx, n_original, conditions,
+                   all_idx) {
 
   if (inherits(cpr, "ra_declaration")) {
     pm     <- cpr$probabilities_matrix  # N_total × n_conditions
@@ -294,8 +318,10 @@ ht_prs <- function(cpr, condition1, condition2, row_idx, n_original, conditions)
            paste(cnames, collapse = ", "), ".")
     pi1_full <- pm[row_idx, c1_col]
     pi2_full <- pm[row_idx, c2_col]
-    return(ht_prs_declaration(cpr, pi1_full, pi2_full, row_idx,
-                              c1_col, c2_col, condition1, condition2))
+    prs <- ht_prs_declaration(cpr, pi1_full, pi2_full, row_idx,
+                              c1_col, c2_col, condition1, condition2)
+    prs$all_units <- pm[all_idx, c(c1_col, c2_col), drop = FALSE]
+    return(prs)
   }
 
   # Every other format becomes a matrix of the two conditions' probabilities
@@ -304,7 +330,8 @@ ht_prs <- function(cpr, condition1, condition2, row_idx, n_original, conditions)
   # vector formats were not indexed at all: after `na.omit()` or the arm filter
   # each surviving unit was paired with another unit's probabilities (#431).
   pm <- ht_unit_prs(cpr, condition1, condition2, n_original, conditions)
-  list(pi1 = pm[row_idx, 1L], pi2 = pm[row_idx, 2L], design = "simple")
+  list(pi1 = pm[row_idx, 1L], pi2 = pm[row_idx, 2L], design = "simple",
+       all_units = pm[all_idx, , drop = FALSE])
 }
 
 ht_unit_prs <- function(cpr, condition1, condition2, n_original, conditions) {
@@ -550,7 +577,14 @@ ht_group_contrib <- function(Y2_g, Y1_g, pi2, pi1, n) {
   cf <- ht_coefs(pi2, pi1, n)
   S2 <- sum(Y2_g); Q2 <- sum(Y2_g^2)
   S1 <- sum(Y1_g); Q1 <- sum(Y1_g^2)
-  Q2 + Q1 + cf$c22 * (S2^2 - Q2) + cf$c11 * (S1^2 - Q1) - 2 * cf$c21 * S2 * S1
+  # An arm that holds at most one unit never shows two of its units together,
+  # so their cross terms are not identified and the coefficient above is 0.
+  # Young's inequality bounds them, as in ht_var_custom(): y_i^2 once per
+  # partner, estimated by Z_i y_i^2 / pi_i, which is pi_i * Y_i^2.
+  unpaired2 <- if (pi2 * n <= 1 + 1e-10) (n - 1) * pi2 * Q2 else 0
+  unpaired1 <- if (pi1 * n <= 1 + 1e-10) (n - 1) * pi1 * Q1 else 0
+  Q2 + Q1 + cf$c22 * (S2^2 - Q2) + cf$c11 * (S1^2 - Q1) - 2 * cf$c21 * S2 * S1 +
+    unpaired2 + unpaired1
 }
 
 # ---- Young's inequality variance ----
@@ -574,7 +608,7 @@ ht_youngs <- function(Y2, Y1, N, prs, t2, t1) {
   )
 }
 
-# Simple (Bernoulli) / conservative bound: no joint probabilities needed.
+# Simple (Bernoulli) bound: no joint probabilities needed.
 ht_var_simple <- function(Y2, Y1, N) {
   (sum(Y2^2) + sum(Y1^2)) / N^2
 }

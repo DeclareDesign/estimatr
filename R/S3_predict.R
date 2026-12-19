@@ -20,6 +20,13 @@
 #' where \eqn{\Sigma} is the estimated variance-covariance matrix from
 #' [lm_robust()].
 #'
+#' Intervals use the degrees of freedom of the fit's own t tests, so the
+#' confidence interval where every regressor is 0 is [confint()]'s for the
+#' intercept. Where each coefficient has its own (`se_type = "CR2"` or `"CR3"`,
+#' or a `df_type`), a prediction takes the smallest among the coefficients it
+#' involves, an approximation; [lh_robust()] computes the degrees of freedom of
+#' a particular linear combination.
+#'
 #' The prediction intervals are for a single observation at each case in
 #' `newdata` with error variance(s) `pred.var`. The default is to assume that
 #' future observations have the same error variance as those used for fitting,
@@ -102,21 +109,31 @@ predict.lm_robust <- function(object,
   }
 
   X <- get_X(object, newdata, na.action)
+  omitted <- attr(X, "omitted")
 
   coefs <- as.matrix(coef(object))
 
   # An lm_lin fit is the only one carrying scaled_center.
   if (!is.null(object$scaled_center)) X <- lin_design(object, X)
 
-  if (isTRUE(object[["fes"]])) X <- drop_absorbed_intercept(X, rownames(coefs))
+  if (isTRUE(object[["fes"]])) {
+    X <- drop_absorbed_intercept(X, rownames(coefs))
+    # `na.action` applies to the rows of the regressors and the absorbed
+    # factor together, or the two come out with different rows.
+    fe_frame <- fe_newdata(object, newdata)
+    if (length(omitted)) fe_frame <- fe_frame[-omitted, , drop = FALSE]
+    fe_kept <- match.fun(na.action)(fe_frame)
+    fe_omitted <- attr(fe_kept, "na.action")
+    if (length(fe_omitted)) X <- X[-fe_omitted, , drop = FALSE]
+    fe_frame <- fe_kept
+  }
 
   beta_na <- is.na(coefs[, 1])
 
   preds <- X[, !beta_na, drop = FALSE] %*% coefs[!beta_na, ]
-  if (isTRUE(object[["fes"]])) preds <- add_fes(preds, object, newdata)
+  if (isTRUE(object[["fes"]])) preds <- add_fes(preds, object, fe_frame)
   predictor <- drop(preds)
 
-  df_resid <- object$df.residual
   interval <- match.arg(interval)
 
   if (se.fit || interval != "none") {
@@ -137,7 +154,9 @@ predict.lm_robust <- function(object,
     )
 
     if (interval != "none") {
-      tval <- qt(alpha / 2, df_resid, lower.tail = FALSE)
+      df <- apply(X[, !beta_na, drop = FALSE], 1, contrast_df,
+                  df = reference_df(object)[!beta_na])
+      tval <- qt(alpha / 2, df, lower.tail = FALSE)
 
       if (interval == "prediction") {
 
@@ -149,6 +168,9 @@ predict.lm_robust <- function(object,
           weights <- 1
         } else {
           weights <- eval(substitute(weights), newdata)
+          if (length(omitted) && length(weights) == nrow(newdata)) {
+            weights <- weights[-omitted]
+          }
         }
 
         if (is.null(pred.var)) {
@@ -182,6 +204,26 @@ predict.lm_robust <- function(object,
   } else {
     return(predictor)
   }
+}
+
+# The degrees of freedom of the fit's t tests, one per coefficient. A fit with
+# `ci = FALSE` carries none.
+reference_df <- function(object) {
+  df <- as.vector(object$df)
+  if (all(is.na(df))) df[] <- object$df.residual
+  df
+}
+
+# The degrees of freedom for a linear combination of the coefficients. Most
+# se_types give every coefficient the same one. Under a Satterthwaite or Welch
+# approximation they differ, and the combination's own needs the design, which
+# a fit does not store: the smallest among the coefficients it loads on stands
+# in, and is exact when it loads on one.
+contrast_df <- function(x, df) {
+  if (anyNA(x)) return(NA_real_)
+  loads <- abs(x) > 1e-10 * max(abs(x))
+  if (!any(loads) || all(is.na(df[loads]))) return(NA_real_)
+  min(df[loads], na.rm = TRUE)
 }
 
 # get_X() builds an iv_robust design from the regressors' terms, so lm_robust's
@@ -223,6 +265,12 @@ lin_design <- function(object, X) {
   # fit, not from `newdata`, or predicting on a subset silently builds a
   # different design.
   if (!is.null(object$treatment_vals)) {
+    # An unseen level matched no indicator and was predicted as the baseline.
+    unseen <- setdiff(drop(treatment), c(object$treatment_levels, NA))
+    if (length(unseen)) {
+      stop("Can't have new levels of the treatment in `newdata`: ",
+           paste(unseen, collapse = ", "), ".", call. = FALSE)
+    }
     treatment <- outer(
       drop(treatment),
       object$treatment_vals,
@@ -272,9 +320,8 @@ drop_absorbed_intercept <- function(X, coef_names) {
 }
 
 # Put the absorbed group effects back. Stored by lm_robust() for one-way FE.
-add_fes <- function(preds, object, newdata) {
-  fe_effects <- object[["fixed_effects"]]
-  if (is.null(fe_effects)) {
+fe_newdata <- function(object, newdata) {
+  if (is.null(object[["fixed_effects"]])) {
     stop(
       "Can't use `predict` on this model: the absorbed group effects are ",
       "stored only for a single outcome with one set of `fixed_effects`. ",
@@ -284,11 +331,16 @@ add_fes <- function(preds, object, newdata) {
     )
   }
 
-  fe_formula <- object[["fixed_effects_formula"]]
-  fe_frame <- stats::model.frame.default(fe_formula, data = newdata, na.action = NULL)
-  fe_names <- paste0(names(fe_frame)[1L], as.factor(fe_frame[[1L]]))
+  stats::model.frame.default(object[["fixed_effects_formula"]],
+                             data = newdata, na.action = NULL)
+}
 
-  unknown <- setdiff(unique(fe_names), names(fe_effects))
+add_fes <- function(preds, object, fe_frame) {
+  fe_effects <- object[["fixed_effects"]]
+  fe_names <- paste0(names(fe_frame)[1L], as.factor(fe_frame[[1L]]))
+  fe_names[is.na(fe_frame[[1L]])] <- NA_character_
+
+  unknown <- setdiff(unique(fe_names), c(names(fe_effects), NA))
   if (length(unknown)) {
     stop("Can't have new levels in the `fixed_effects` variable of `newdata`: ",
          paste0(unknown, collapse = ", "), ".")
@@ -314,6 +366,7 @@ get_X <- function(object, newdata, na.action) {
   if (!is.null(cl <- attr(rhs_terms, "dataClasses"))) .checkMFClasses(cl, mf)
 
   X <- model.matrix(rhs_terms, mf, contrasts.arg = object$contrasts)
+  attr(X, "omitted") <- attr(mf, "na.action")
 
   return(X)
 }

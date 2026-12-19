@@ -255,9 +255,9 @@ test_that("an underidentified regressor is NA and the rest of the fit stands", {
   #
   # Too few instruments by count. `hp` keeps a just-identified estimate and
   # `cyl` goes, as stats::lm() drops the later column.
-  expect_message(
+  expect_warning(
     full <- iv_robust(mpg ~ hp + cyl | am, data = mtcars),
-    "collinear with other regressors"
+    "not identified by the instruments: cyl"
   )
   expect_reduces_to(full, iv_robust(mpg ~ hp | am, data = mtcars), "too few instruments")
 
@@ -268,10 +268,10 @@ test_that("an underidentified regressor is NA and the rest of the fit stands", {
   # chosen.
   for (cs in list(list(se_type = "HC2", clusters = NULL),
                   list(se_type = "CR2", clusters = d$cl))) {
-    expect_message(
+    expect_warning(
       full <- iv_robust(y ~ en + x1 | x1 + dup, data = d,
                         clusters = cs$clusters, se_type = cs$se_type),
-      "returned as NA: en"
+      "not identified by the instruments: en"
     )
     reduced <- lm_robust(y ~ x1, data = d, clusters = cs$clusters,
                          se_type = cs$se_type)
@@ -280,22 +280,22 @@ test_that("an underidentified regressor is NA and the rest of the fit stands", {
 
   # A first stage that is flat rather than short of instruments by count.
   b <- flat_iv_data()
-  expect_message(full <- iv_robust(Y ~ X | Z, data = b), "returned as NA: X")
+  expect_warning(full <- iv_robust(Y ~ X | Z, data = b), "not identified by the instruments: X")
   expect_reduces_to(full, lm_robust(Y ~ 1, data = b), "flat first stage")
 
-  expect_message(full <- iv_robust(Y ~ X + W | Z + W, data = b), "returned as NA: X")
+  expect_warning(full <- iv_robust(Y ~ X + W | Z + W, data = b), "not identified by the instruments: X")
   expect_reduces_to(full, lm_robust(Y ~ W, data = b), "flat first stage, exogenous W")
 })
 
 test_that("ivreg agrees where it drops the unidentified regressor", {
   skip_if_not_installed("ivreg")
-  expect_message(full <- iv_robust(mpg ~ hp + cyl | am, data = mtcars),
-                 "collinear with other regressors")
+  expect_warning(full <- iv_robust(mpg ~ hp + cyl | am, data = mtcars),
+                 "not identified by the instruments: cyl")
   ref <- suppressWarnings(ivreg::ivreg(mpg ~ hp + cyl | am, data = mtcars))
   expect_equal(coef(full), coef(ref), tolerance = DEG_TOL)
 
   b <- flat_iv_data()
-  expect_message(full <- iv_robust(Y ~ X + W | Z + W, data = b), "returned as NA: X")
+  expect_warning(full <- iv_robust(Y ~ X + W | Z + W, data = b), "not identified by the instruments: X")
   expect_equal(coef(full), coef(ivreg::ivreg(Y ~ X + W | Z + W, data = b)),
                tolerance = DEG_TOL)
 
@@ -308,8 +308,8 @@ test_that("ivreg agrees where it drops the unidentified regressor", {
                  "instrumental variables are collinear")
   expect_true(is.na(coef(ref)[["x1"]]))
   expect_false(is.na(coef(ref)[["en"]]))
-  expect_message(full <- iv_robust(y ~ en + x1 | x1 + dup, data = d),
-                 "returned as NA: en")
+  expect_warning(full <- iv_robust(y ~ en + x1 | x1 + dup, data = d),
+                 "not identified by the instruments: en")
   expect_true(is.na(coef(full)[["en"]]))
   expect_equal(coef(full)[["x1"]], coef(lm_robust(y ~ x1, data = d))[["x1"]],
                tolerance = DEG_TOL)
@@ -359,9 +359,7 @@ test_that("Horvitz-Thompson refuses a unit observed where its probability was 0"
   per_unit[which(d$z == 1)[1]] <- 0
   expect_error(horvitz_thompson(y ~ z, data = d, condition_prs = per_unit),
                "probability 0 of condition 1 to 1 unit\\(s\\)")
-  # A probability of 0 for a condition no unit is observed in is not a problem
-  # for the estimator, and a probability strictly inside (0, 1) is the ordinary
-  # case.
+  # A probability strictly inside (0, 1) is the ordinary case.
   expect_no_error(horvitz_thompson(y ~ z, data = d, condition_prs = c("0" = 0.5, "1" = 0.5)))
 })
 

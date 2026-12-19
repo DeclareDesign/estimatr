@@ -1,6 +1,35 @@
 # estimatr (development version)
 
+## Behaviour changes
+
+### `horvitz_thompson()` standard errors are larger when an arm has one unit or cluster
+
+With one unit or cluster in an arm, no two of that arm are ever observed together, and the variance bound left out the terms that pairing would have estimated. The bound could then fall below the true variance: for matched pairs with outcomes that average zero it was three quarters of it, however many pairs there were. The terms are now bounded by Young's inequality, as they already were for a `permutation_matrix` declaration, and the two ways of declaring the same design give the same standard error. Complete, blocked, clustered, and multi-arm designs are all affected, and only where an arm expects at most one unit or cluster.
+
+The documentation said that the variance from a named vector or matrix of probabilities is valid for any design. It assumes that units were assigned independently, and it can be far too small when clusters were. Pass an `ra_declaration`.
+
+### Designs and contrasts that are now refused
+
+`horvitz_thompson()` refuses a design in which some unit has probability 0 of either condition, since the average effect over all units is then not identified. `difference_in_means()` refuses a standard error for a clustered design without blocks when one condition has a single cluster, as it already did with blocks; `se_type = "none"` returns the estimate. Both functions refuse the same label for `condition1` and `condition2`.
+
+### An underidentified `iv_robust()` model warns that it is underidentified
+
+A regressor the instruments do not identify still comes back as `NA` beside the fit without it. The notice was a message calling the regressor collinear with the others, which it need not be. It is now a warning that names the regressor, says it is not identified, and says the other estimates assume it has no effect on the outcome.
+
+### Intervals from `predict()` and emmeans use the fit's degrees of freedom
+
+Both used the residual degrees of freedom whatever the standard errors, so on a clustered fit the intervals were too narrow, and the prediction with every regressor at 0 disagreed with `confint()` for the intercept. They now use those of the coefficients. Where coefficients differ, as under CR2, a prediction takes the smallest among those it involves.
+
 ## Fixes
+
+### Smaller fixes
+
+* `iv_robust()` returns `NA` for a regressor exactly orthogonal to its instruments. Rounding error in the first stage could pass as a first stage and give a coefficient of 1e17.
+* `predict()` on an `lm_lin()` fit refuses a level of a numeric treatment it was not fit on, which it had predicted as the baseline. `lm_lin()` refuses an ordered factor treatment with an explanation.
+* `predict()` on a fit with `fixed_effects` applies `na.action` to the regressors and the fixed effect together, and returns `NA` for a missing fixed effect under the default.
+* `vcov()` works on a rank-deficient fit with several outcomes.
+* `nclusters` is the number of clusters under `se_type = "none"`, where it was 1.
+* `confint()` labels one-sided intervals by the tail they use.
 
 ### A regressor the fixed effects absorb is dropped whatever order the factors are given in
 

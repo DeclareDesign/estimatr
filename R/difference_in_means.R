@@ -616,6 +616,25 @@ difference_in_means_internal <- function(condition1 = NULL,
   # is not one; the arithmetic paths below count rows.
   nobs <- N
 
+  # The unit check above counts rows, and a lone cluster has many. Its fitted
+  # values are its own, so the arm adds nothing to the variance and the standard
+  # error is the other arm's alone: with one of ten clusters treated, a tenth of
+  # the true variance. A cluster whose weights are all zero is absent.
+  if (clustered && !pair_matched && se_type != "none") {
+    present <- if (is.null(data$weights)) rep(TRUE, N) else data$weights > 0
+    n_clusters <- vapply(c(condition1, condition2), function(cond) {
+      length(unique(data$cluster[present & data$t == cond]))
+    }, integer(1))
+    if (any(n_clusters < 2L)) {
+      stop(
+        "Each treatment condition needs at least two `clusters`: with one, ",
+        "that condition's variance cannot be estimated, and the standard ",
+        "error would be severely understated. Use `se_type = \"none\"` for ",
+        "the estimate alone."
+      )
+    }
+  }
+
   if (clustered && !pair_matched) {
 
     cr2_out <- lm_robust_fit(
