@@ -54,6 +54,19 @@
 #'   the test suite's Stata fixture that Stata answers, except the robust score
 #'   test after aweights under `forceweights`, where Stata computes the
 #'   frequency-weight statistic instead.
+#' @param unidentified (optional) What to do when the instruments do not
+#'   identify every endogenous regressor: too few excluded instruments, or an
+#'   instrument with no first-stage relationship to the regressor once the
+#'   exogenous regressors are held fixed. `"stop"` (default) refuses the model.
+#'   `"drop"` fits the model without the regressors that are not identified,
+#'   returns their coefficients as `NA`, names them in the fit's
+#'   `unidentified` element and in `summary()`, and so restricts their effect
+#'   on the outcome to zero. Which regressor goes is then a choice: among
+#'   endogenous regressors the later ones in the formula are dropped, so
+#'   `y ~ x + v | z` and `y ~ v + x | z` report different coefficients under
+#'   different restrictions. Write the restricted model's formula instead
+#'   where you can. Regressors that are collinear in the design matrix itself
+#'   are dropped as in [lm_robust()] under either setting.
 #' @param first_stage (optional) Logical. Whether to return the first-stage
 #'   regressions in `first_stage`, one [lm_robust()] fit per endogenous
 #'   regressor (see Value). `FALSE` by default, as `diagnostics` is: the fits
@@ -188,7 +201,9 @@ iv_robust <- function(formula,
                       first_stage = FALSE,
                       return_vcov = TRUE,
                       try_cholesky = FALSE,
-                      df_type = NULL) {
+                      df_type = NULL,
+                      unidentified = c("stop", "drop")) {
+  unidentified_action <- match.arg(unidentified)
   datargs <- rlang::enquos(
     formula = formula,
     weights = weights,
@@ -295,24 +310,31 @@ iv_robust <- function(formula,
   identified <- zero_underidentified(model_data, stage1)
   fitted_values <- identified[["fitted_values"]]
   unidentified <- identified[["unidentified"]]
-  if (length(unidentified)) {
-    warning(
+  # 2.0.1 dropped these with a message and the development version with a
+  # warning, but the drop chooses which restriction to impose: on data where
+  # one instrument moves two endogenous regressors, `y ~ x + v | z` reported x
+  # under v = 0 and `y ~ v + x | z` reported v under x = 0, and a table
+  # exported from either carried no trace of it. Refusing is the default, as
+  # in fixest; `unidentified = "drop"` keeps the 2.0.1 fit and records it.
+  if (length(unidentified) && unidentified_action == "stop") {
+    stop(
       if (length(unidentified) == 1L) {
-        "an endogenous regressor is not identified by the instruments: "
+        "An endogenous regressor is not identified by the instruments: "
       } else {
-        "some endogenous regressors are not identified by the instruments: "
+        "Some endogenous regressors are not identified by the instruments: "
       },
       paste(unidentified, collapse = ", "),
-      ". The fit reported is of the model without ",
-      if (length(unidentified) == 1L) "it, whose coefficient is " else "them, whose coefficients are ",
-      "returned as NA, and the other estimates assume no effect of ",
+      ". The instruments do not predict ",
       if (length(unidentified) == 1L) "it" else "them",
-      " on the outcome. When several regressors could be dropped, the later ",
-      "ones in the formula are.",
-      if (diagnostics) {
-        paste0(" `diagnostic_endogeneity_test` and `diagnostic_overid_test` ",
-               "are NA, as neither describes the fit that is reported.")
-      }
+      " separately from the other regressors, so no 2SLS estimate exists. ",
+      "Add instruments, or remove ",
+      if (length(unidentified) == 1L) "it" else "them",
+      " from the formula, which assumes no effect on the outcome. ",
+      "`unidentified = \"drop\"` fits the model without ",
+      if (length(unidentified) == 1L) "it" else "them",
+      " and records the restriction on the fit; which regressor is dropped ",
+      "then depends on the order of the formula.",
+      call. = FALSE
     )
   }
 
@@ -423,7 +445,7 @@ iv_robust <- function(formula,
     # residuals for every regressor, the dropped one included: on
     # `y ~ x1 + x2 | z1` it returned 0.36 where the reported fit, `y ~ x1 | z1`,
     # gives 67.6. AER::ivreg and ivreg::ivreg return the same number as
-    # estimatr did; fixest refuses to fit the model. Both tests are NA here, and the warning above says so; the
+    # estimatr did; fixest refuses to fit the model. Both tests are NA here, and `unidentified` names the dropped regressors; the
     # first-stage F is kept, as it is what shows the regressor is not
     # identified.
     if (length(unidentified)) {
@@ -482,6 +504,7 @@ iv_robust <- function(formula,
     return_list <- fe_full_scale(return_list, yoriginal, model_data)
   }
 
+  return_list[["unidentified"]] <- unidentified
   return_list[["call"]] <- match.call()
   return_list[["na.action"]] <- model_data[["na.action"]]
 

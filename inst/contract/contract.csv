@@ -555,8 +555,8 @@
 "update_add","update","lm_fe","agrees","coef(update(fit, . ~ . + x2))","same",,,
 "update_add","update","lm_mv","agrees","coef(update(fit, . ~ . + x2))","same",,,
 "update_add","update","lm_lin","agrees","coef(update(fit, . ~ . + x2))","coef(lm(y ~ z + x_c + z:x_c + x2_c + z:x2_c, d))",,,"2026-10-30: update() on an lm_lin() fit keeps the treatment in `formula` and moves every other term to `covariates`"
-"update_add","update","iv_plain","agrees","coef(update(fit, . ~ . + x2))","same",,,
-"update_add","update","iv_cl","agrees","coef(update(fit, . ~ . + x2))","same",,,
+"update_add","update","iv_plain","agrees","coef(update(fit, . ~ . + x2 | . + x2))","same",,,"2026-12-20: x2 is added as exogenous; added to the regressors alone it is an endogenous regressor with no instrument, which iv_robust() now refuses"
+"update_add","update","iv_cl","agrees","coef(update(fit, . ~ . + x2 | . + x2))","same",,,"2026-12-20: x2 is added as exogenous; added to the regressors alone it is an endogenous regressor with no instrument, which iv_robust() now refuses"
 "update_add","update","dim","refuses","coef(update(fit, . ~ . + x2))","same",,"only one variable on the right-hand side",
 "update_add","update","ht","refuses","coef(update(fit, . ~ . + x2))",,,"only one variable on the right-hand side","Alex 2026-10-30: covariates on the right-hand side are refused, as difference_in_means() refuses them"
 "update_add","update","lh","agrees","coef(update(fit, . ~ . + x2))","same",,,

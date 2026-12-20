@@ -76,6 +76,56 @@ test_that("horvitz_thompson() refuses a unit that could not have been in a condi
   )
 })
 
+test_that("horvitz_thompson() refuses probabilities that cannot be one unit's", {
+  dd <- data.frame(y = 1:4, z = 0:1)
+  expect_error(horvitz_thompson(y ~ z, dd, condition_prs = c("0" = 0.8, "1" = 0.8)),
+               "total probability of 1.6")
+  expect_error(horvitz_thompson(y ~ z, dd, condition_prs = c("0" = 0.4, "1" = 0.4)),
+               "must sum to 1")
+  expect_error(horvitz_thompson(y ~ z, dd, condition_prs = cbind(`0` = rep(0.8, 4), `1` = 0.8)),
+               "total probability of 1.6")
+  expect_error(horvitz_thompson(y ~ z, dd, condition_prs = cbind(`0` = rep(0.4, 4), `1` = 0.4)),
+               "must sum to 1")
+  one_unit <- cbind(`0` = rep(0.5, 4), `1` = 0.5)
+  one_unit[3, ] <- c(0.7, 0.7)
+  expect_error(horvitz_thompson(y ~ z, dd, condition_prs = one_unit), "1 unit\\(s\\)")
+  # Rounding is not a violation.
+  expect_no_error(horvitz_thompson(y ~ z, dd, condition_prs = c("0" = 1 / 3, "1" = 1 - 1 / 3)))
+
+  # Two arms of three are a contrast within a larger design, and need not
+  # sum to 1, as a vector or as a matrix; together they still cannot exceed it.
+  arms <- data.frame(y = 1:9, z = rep(c("a", "b", "c"), 3))
+  expect_no_error(horvitz_thompson(y ~ z, arms, condition_prs = c(a = 0.3, b = 0.3, c = 0.4),
+                                   condition1 = "a", condition2 = "b"))
+  expect_no_error(horvitz_thompson(y ~ z, arms, condition_prs = cbind(a = rep(0.3, 9), b = 0.3),
+                                   condition1 = "a", condition2 = "b"))
+  expect_error(horvitz_thompson(y ~ z, arms, condition_prs = cbind(a = rep(0.6, 9), b = 0.6),
+                                condition1 = "a", condition2 = "b"),
+               "total probability of 1.2")
+  # Naming every arm makes it the whole design again.
+  expect_error(horvitz_thompson(y ~ z, arms, condition_prs = c(a = 0.3, b = 0.3, c = 0.3),
+                                condition1 = "a", condition2 = "b"),
+               "must sum to 1")
+})
+
+test_that("a variance from marginal probabilities warns that it assumes independence", {
+  # The warning fires once a session; "verbose" shows it every time.
+  old <- options(rlib_warning_verbosity = "verbose")
+  on.exit(options(old), add = TRUE)
+  dd <- data.frame(y = c(1, -1), z = c(1, 0))
+  expect_warning(
+    fit <- horvitz_thompson(y ~ z, dd, condition_prs = c("0" = 0.5, "1" = 0.5)),
+    "assumes each unit was assigned independently"
+  )
+  expect_equal(fit$std.error[[1]], sqrt(2))
+  expect_warning(horvitz_thompson(y ~ z, dd, condition_prs = rep(0.5, 2)), "independently")
+  expect_no_warning(horvitz_thompson(y ~ z, dd, condition_prs = c("0" = 0.5, "1" = 0.5),
+                                     se_type = "none"))
+  skip_if_not_installed("randomizr")
+  expect_no_warning(fit <- horvitz_thompson(y ~ z, dd, condition_prs = randomizr::declare_ra(N = 2, m = 1)))
+  expect_equal(fit$std.error[[1]], 2)
+})
+
 test_that("a condition is not compared with itself", {
   dd <- data.frame(y = rnorm(40), z = rep(0:1, 20))
   expect_error(difference_in_means(y ~ z, data = dd, condition1 = 1, condition2 = 1), "different conditions")
@@ -107,7 +157,8 @@ test_that("an instrument orthogonal to the regressor identifies nothing", {
   set.seed(343)
   dd <- data.frame(z = rep(c(-1, 1), 20), x = rep(c(1, 1, -1, -1), 10), w = runif(40), y = rnorm(40))
   dd$x_w <- residuals(lm(x ~ z, data = dd, weights = w))
-  fit <- function(...) suppressWarnings(iv_robust(...))
+  fit <- function(...) iv_robust(..., unidentified = "drop")
+  expect_error(iv_robust(y ~ x | z, data = dd), "not identified by the instruments: x")
   expect_true(is.na(coef(fit(y ~ x | z, data = dd))[["x"]]))
   expect_true(is.na(coef(fit(y ~ I(x * 1e9) | z, data = dd))[[2]]))
   expect_true(is.na(coef(fit(y ~ I(x + 1e6) | z, data = dd))[[2]]))
@@ -119,13 +170,29 @@ test_that("an instrument orthogonal to the regressor identifies nothing", {
   expect_equal(coef(weak)[["weak"]], cov(dd$y, dd$z) / cov(dd$weak, dd$z), tolerance = 1e-6)
 })
 
-test_that("an underidentified model warns about identification, not collinearity", {
+test_that("an underidentified model is refused unless the drop is asked for", {
   set.seed(343)
   dd <- data.frame(z = rnorm(60))
   dd$x <- dd$z + rnorm(60)
   dd$v <- 2 * dd$z + rnorm(60)
   dd$y <- dd$x + dd$v + rnorm(60)
-  expect_no_message(expect_warning(iv_robust(y ~ x + v | z, data = dd), "not identified by the instruments: v"))
+  # One instrument, two endogenous regressors: the drop would choose which one
+  # is restricted to zero by formula order, so neither order fits by default.
+  expect_error(iv_robust(y ~ x + v | z, data = dd), "not identified by the instruments: v")
+  expect_error(iv_robust(y ~ v + x | z, data = dd), "not identified by the instruments: x")
+
+  xv <- expect_no_message(expect_no_warning(
+    iv_robust(y ~ x + v | z, data = dd, unidentified = "drop")
+  ))
+  vx <- iv_robust(y ~ v + x | z, data = dd, unidentified = "drop")
+  expect_identical(xv$unidentified, "v")
+  expect_identical(vx$unidentified, "x")
+  expect_equal(coef(xv)[c("(Intercept)", "x")], coef(iv_robust(y ~ x | z, data = dd)))
+  expect_equal(coef(vx)[c("(Intercept)", "v")], coef(iv_robust(y ~ v | z, data = dd)))
+  expect_output(print(summary(xv)), "restricted to no effect: v")
+  expect_identical(iv_robust(y ~ x | z, data = dd)$unidentified, character())
+
+  # Columns redundant in the design itself are dropped as before, by either setting.
   expect_no_warning(expect_message(iv_robust(y ~ x + I(2 * x) | z, data = dd), "collinear"))
 })
 

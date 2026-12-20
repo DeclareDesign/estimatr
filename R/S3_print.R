@@ -37,6 +37,14 @@ print_summary_lm_like <- function(x,
 
   print(coef(x), digits = digits)
 
+  if (length(x[["unidentified"]])) {
+    cat(
+      "Not identified by the instruments, and restricted to no effect: ",
+      paste(x[["unidentified"]], collapse = ", "), "\n",
+      sep = ""
+    )
+  }
+
   fstat <- if (is.numeric(x[["fstatistic"]])) {
     paste(
       "\nF-statistic:", formatC(x$fstatistic[1L], digits = digits),
