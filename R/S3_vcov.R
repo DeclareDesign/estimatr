@@ -24,9 +24,16 @@ vcov_simple <- function(object, complete) {
     )
   }
   if (complete && (object$rank < object$k)) {
-    vc <- matrix(NA_real_, object$k, object$k,
-                 dimnames = list(object$term, object$term))
-    j <- which(!is.na(coef(object, complete = TRUE)))
+    coefs <- coef(object, complete = TRUE)
+    # With several outcomes the matrix runs over every outcome's terms in turn.
+    labels <- if (is.matrix(coefs)) {
+      paste0(rep(colnames(coefs), each = nrow(coefs)), ":", rownames(coefs))
+    } else {
+      object$term
+    }
+    vc <- matrix(NA_real_, length(coefs), length(coefs),
+                 dimnames = list(labels, labels))
+    j <- which(!is.na(coefs))
     vc[j, j] <- object$vcov
     return(vc)
   } else {

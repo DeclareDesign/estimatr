@@ -241,7 +241,7 @@ difference_in_means(extra ~ group, data = sleep, blocks = ID)$design
 
 When you know how treatment was assigned, you can estimate the average treatment effect without a model, by weighting each observed outcome by the inverse of the probability of the condition it was observed under. The estimator is unbiased, and it handles designs that regression handles awkwardly: clusters of unequal size, per-unit probabilities that differ, assignment schemes with dependence across units.
 
-`condition_prs` is the one argument that describes the design, and what you pass decides which variance you get. A named vector of condition probabilities gives the conservative bound, valid for any design and tight only for Bernoulli assignment:
+`condition_prs` is the one argument that describes the design, and what you pass decides which variance you get. A named vector of condition probabilities gives the variance bound for Bernoulli assignment, in which each unit is assigned independently of the others:
 
 ```{r}
 horvitz_thompson(Y ~ Z, data = dat, condition_prs = c("0" = 0.5, "1" = 0.5))

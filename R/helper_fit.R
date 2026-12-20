@@ -1253,7 +1253,13 @@ prep_data <- function(data,
     }
   } else {
     data[["J"]] <- 1
-    data[["J_eff"]] <- 1
+    # `se_type = "none"` sorts nothing, and the fit still reports its clusters.
+    data[["J_eff"]] <- if (clustered) {
+      present <- if (weighted) data[["weights"]] > 0 else TRUE
+      length(unique(data[["cluster"]][present]))
+    } else {
+      1
+    }
   }
 
   if (weighted) {

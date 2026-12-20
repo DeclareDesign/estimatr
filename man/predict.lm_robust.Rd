@@ -80,6 +80,13 @@ The equation used for the standard error of a prediction given a row of data
 where \eqn{\Sigma} is the estimated variance-covariance matrix from
 \code{\link[=lm_robust]{lm_robust()}}.
 
+Intervals use the degrees of freedom of the fit's own t tests, so the
+confidence interval where every regressor is 0 is \code{\link[=confint]{confint()}}'s for the
+intercept. Where each coefficient has its own (\code{se_type = "CR2"} or \code{"CR3"},
+or a \code{df_type}), a prediction takes the smallest among the coefficients it
+involves, an approximation; \code{\link[=lh_robust]{lh_robust()}} computes the degrees of freedom of
+a particular linear combination.
+
 The prediction intervals are for a single observation at each case in
 \code{newdata} with error variance(s) \code{pred.var}. The default is to assume that
 future observations have the same error variance as those used for fitting,

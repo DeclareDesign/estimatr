@@ -368,6 +368,17 @@ List lm_variance(Eigen::Map<Eigen::MatrixXd>& X,
                  const Rcpp::Nullable<Rcpp::NumericMatrix> & hypotheses = R_NilValue) {
 
   const int n(X.rows()), r(XtX_inv.cols()), ny(ei.cols());
+  // Every column was dropped, as when the fixed effects absorb the only
+  // regressor. Eigen divides by the inner dimension when it blocks a product,
+  // and an integer division by zero ends the R process on x86 (arm64 returns 0,
+  // so macOS never showed it).
+  if (r == 0) {
+    return List::create(_["Vcov_hat"]= Eigen::MatrixXd(0, 0),
+                        _["dof"]= Eigen::VectorXd(0),
+                        _["n_leverage_near_one"]= 0,
+                        _["var_not_estimable"]= Eigen::VectorXd(0),
+                        _["hypothesis_dof"]= Eigen::VectorXd(0));
+  }
   // `n` sizes the loops and the matrices; `n_use` counts observations for the
   // degrees of freedom and the HC1/stata scale factors. They differ when rows
   // carry zero weight: such a row contributes nothing to the fit and is not an

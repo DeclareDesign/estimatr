@@ -292,7 +292,29 @@ iv_robust <- function(formula,
   # ------
   colnames(stage1$fitted.values) <- colnames(model_data$design_matrix)
 
-  fitted_values <- zero_underidentified(model_data, stage1)
+  identified <- zero_underidentified(model_data, stage1)
+  fitted_values <- identified[["fitted_values"]]
+  unidentified <- identified[["unidentified"]]
+  if (length(unidentified)) {
+    warning(
+      if (length(unidentified) == 1L) {
+        "an endogenous regressor is not identified by the instruments: "
+      } else {
+        "some endogenous regressors are not identified by the instruments: "
+      },
+      paste(unidentified, collapse = ", "),
+      ". The fit reported is of the model without ",
+      if (length(unidentified) == 1L) "it, whose coefficient is " else "them, whose coefficients are ",
+      "returned as NA, and the other estimates assume no effect of ",
+      if (length(unidentified) == 1L) "it" else "them",
+      " on the outcome. When several regressors could be dropped, the later ",
+      "ones in the formula are.",
+      if (diagnostics) {
+        paste0(" `diagnostic_endogeneity_test` and `diagnostic_overid_test` ",
+               "are NA, as neither describes the fit that is reported.")
+      }
+    )
+  }
 
   second_stage <- do.call(lm_robust_fit, c(list(
     y = model_data$outcome,
@@ -312,7 +334,8 @@ iv_robust <- function(formula,
   return_list <- lm_return(
     second_stage,
     model_data = model_data,
-    formula = model_data$formula
+    formula = model_data$formula,
+    unidentified = unidentified
   )
 
   se_type <- return_list[["se_type"]]
@@ -400,16 +423,10 @@ iv_robust <- function(formula,
     # residuals for every regressor, the dropped one included: on
     # `y ~ x1 + x2 | z1` it returned 0.36 where the reported fit, `y ~ x1 | z1`,
     # gives 67.6. AER::ivreg and ivreg::ivreg return the same number as
-    # estimatr did; fixest refuses to fit the model. Both tests are NA here, with one warning; the
+    # estimatr did; fixest refuses to fit the model. Both tests are NA here, and the warning above says so; the
     # first-stage F is kept, as it is what shows the regressor is not
     # identified.
-    unidentified <- !identical(fitted_values, stage1[["fitted.values"]])
-    if (unidentified) {
-      warning(
-        "`diagnostic_endogeneity_test` and `diagnostic_overid_test` are NA: ",
-        "an endogenous regressor is not identified, so neither test describes ",
-        "the fit that is reported."
-      )
+    if (length(unidentified)) {
       wu_hausman_ftest_val <- c(value = NA_real_, numdf = NA_real_,
                                 dendf = NA_real_, p.value = NA_real_)
     } else {
@@ -434,7 +451,7 @@ iv_robust <- function(formula,
     )
     n_restrictions <- ncol(restrictions)
 
-    if (unidentified) {
+    if (length(unidentified)) {
       overid_chisqtest_val <- c(NA_real_, NA_real_, NA_real_)
     } else if (n_restrictions) {
       ss_residuals <- model_data$outcome - second_stage[["fitted.values"]]
@@ -566,22 +583,44 @@ instrument_roles <- function(model_data, first_stage) {
 # residual norm, so lm_solver() drops it wherever it sits and returns its
 # coefficient as NA in place: the fit on the rest is unchanged,
 # drop_collinear() takes the same columns off the design matrix, and
-# lm_return() reports the NAs in the words it already uses for a collinear
-# regressor. Only endogenous columns are ever zeroed, so collinearity among
+# iv_robust() warns by name, since the column is not collinear with anything
+# the user wrote. Only endogenous columns are ever zeroed, so collinearity among
 # the regressors themselves is still resolved by lm_robust()'s own rule.
+#
+# An instrument exactly orthogonal to a regressor leaves fitted values that are
+# constant up to rounding, and a rank test that scales each column by its own
+# norm keeps the rounding as a regressor: the coefficient came back as 1e17.
+# Each endogenous column's fitted part is therefore measured against the
+# regressor itself, both net of the exogenous regressors, at the tolerance used
+# for rank everywhere else. A first stage that is weak and not zero is kept.
 zero_underidentified <- function(model_data, first_stage) {
   fitted_values <- first_stage[["fitted.values"]]
-  if (qr(fitted_values)$rank >= qr(model_data$design_matrix)$rank) {
-    return(fitted_values)
+  X <- model_data$design_matrix
+  roles <- instrument_roles(model_data, first_stage)
+  endog <- roles[["endog"]]
+  if (!length(endog)) {
+    return(list(fitted_values = fitted_values, unidentified = character()))
   }
 
-  roles <- instrument_roles(model_data, first_stage)
+  sw <- if (is.null(model_data$weights)) 1 else sqrt(model_data$weights)
+  exogenous_qr <- qr(sw * X[, roles[["exogenous"]], drop = FALSE])
+  net_norm <- function(columns) {
+    sqrt(colSums(qr.resid(exogenous_qr, sw * columns[, endog, drop = FALSE])^2))
+  }
+  irrelevant <- net_norm(fitted_values) < 1e-7 * net_norm(X)
+  fitted_values[, endog[irrelevant]] <- 0
+
+  if (qr(fitted_values)$rank >= qr(X)$rank) {
+    return(list(fitted_values = fitted_values, unidentified = character()))
+  }
+
   ordered <- c(roles[["exogenous"]], roles[["endog"]])
   ordered_qr <- qr(fitted_values[, ordered, drop = FALSE])
   kept <- ordered[ordered_qr$pivot[seq_len(ordered_qr$rank)]]
-  fitted_values[, setdiff(roles[["endog"]], kept)] <- 0
+  unidentified <- setdiff(endog, kept)
+  fitted_values[, unidentified] <- 0
 
-  fitted_values
+  list(fitted_values = fitted_values, unidentified = unidentified)
 }
 
 first_stage_ftest <- function(model_data, roles, se_type, fe_args = list()) {

@@ -40,8 +40,9 @@ emm_basis.lm_robust <- function(object, trms, xlev, grid, ...) {
     misc$ylevs <- list(rep.meas = colnames(bhat))
     bhat <- as.numeric(bhat)
   }
-  dfargs <- list(df = object$df.residual)
-  dffun <- function(k, dfargs) dfargs$df
+  # emmeans calls this with `k` over the estimable coefficients alone.
+  dfargs <- list(df = reference_df(object)[!is.na(bhat)], contrast_df = contrast_df)
+  dffun <- function(k, dfargs) dfargs$contrast_df(k, dfargs$df)
   list(X = X, bhat = bhat, nbasis = nbasis, V = V,
        dffun = dffun, dfargs = dfargs, misc = misc)
 }

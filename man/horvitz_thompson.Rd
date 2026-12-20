@@ -36,14 +36,16 @@ be expressed as \code{declare_ra(blocks = bl, clusters = cl, prob = pi, simple =
 requires the alternatives below. For fully custom designs, use
 \code{declare_ra(permutation_matrix = perm)}.
 \item A named numeric vector of marginal condition probabilities,
-e.g. \code{c("0" = 0.4, "1" = 0.6)}. Uses the conservative
-Young's simple-randomization variance bound, which is valid for
-any design but exact only for Bernoulli (simple) randomization.
-For complete or blocked designs this overstates uncertainty; use
-an \code{ra_declaration} to get the tighter design-aware variance.
+e.g. \code{c("0" = 0.4, "1" = 0.6)}. The variance is
+Young's simple-randomization bound, which assumes each unit was
+assigned independently of the others (Bernoulli randomization).
+The probabilities say nothing about dependence between units, so
+under any other design the bound can be too large or too small. It
+is far too small when clusters were assigned: use an
+\code{ra_declaration}.
 \item A two-column matrix or data frame of per-unit probabilities with
-columns named by condition labels. Same conservative Young's bound
-as the named vector above.
+columns named by condition labels. Same variance, and same assumption
+of independent assignment, as the named vector above.
 }}
 
 \item{condition1}{(optional) Label of the control condition (first sorted condition
@@ -91,8 +93,8 @@ design's order, including units assigned to arms outside the contrast.
 set.seed(40)
 dat <- data.frame(y = rnorm(100), z = rep(0:1, 50))
 
-# A named vector of condition probabilities gives the conservative
-# simple-randomization bound, valid for any design
+# A named vector of condition probabilities gives the variance for
+# independent (Bernoulli) assignment
 horvitz_thompson(y ~ z, data = dat, condition_prs = c("0" = 0.5, "1" = 0.5))
 
 # Passing the randomization declaration instead is what buys the

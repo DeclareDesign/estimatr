@@ -47,7 +47,8 @@ add_cis_pvals <- function(return_frame, alpha, ci, ttest = TRUE,
 }
 
 lm_return <- function(return_list, model_data, formula,
-                      lin_interactions = NULL, lin_treatment = NULL) {
+                      lin_interactions = NULL, lin_treatment = NULL,
+                      unidentified = NULL) {
 
   # A collinear column is dropped and comes back as an NA coefficient. Saying
   # so is the difference between a user reading the NA correctly and reading
@@ -58,10 +59,12 @@ lm_return <- function(return_list, model_data, formula,
   # dplyr 1.2.1 while it builds the warning's group label.
   coefs <- return_list[["coefficients"]]
   na_coefs <- is.na(coefs)
-  if (any(na_coefs)) {
-    dropped <- if (is.matrix(coefs))
-      rownames(coefs)[apply(na_coefs, 1, any)]
-      else names(coefs)[na_coefs]
+  dropped <- if (is.matrix(coefs))
+    rownames(coefs)[apply(na_coefs, 1, any)]
+    else names(coefs)[na_coefs]
+  # iv_robust() has already warned about these, and they are not collinear.
+  dropped <- setdiff(dropped, unidentified)
+  if (length(dropped)) {
     msg <- paste0(
       "Some coefficients are collinear with other regressors and were ",
       "dropped, and are returned as NA: ",
@@ -324,6 +327,10 @@ parse_conditions <- function(treatment, condition1, condition2, estimator) {
     stop(
       "Must have more than one value in treatment"
     )
+  }
+
+  if (identical(as.character(conditions[[1]]), as.character(conditions[[2]]))) {
+    stop("`condition1` and `condition2` must be different conditions.")
   }
 
   return(conditions)

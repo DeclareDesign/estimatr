@@ -153,7 +153,9 @@ test_that("predict()'s standard errors and intervals are built from the fit's va
     se_fit <- suppressWarnings(predict(fit, newdata = surface, se.fit = TRUE))$se.fit
     expect_equal(unname(se_fit), unname(by_hand), tolerance = METH_TOL, label = nm)
 
-    q <- qt(0.975, fit$df.residual)
+    # Under CR2 each coefficient has its own df, and the prediction takes the
+    # smallest of those it loads on, which here is all of them.
+    q <- qt(0.975, min(fit$df))
     confidence <- predict(fit, newdata = surface, interval = "confidence")$fit
     expect_equal(unname(confidence[, "upr"] - confidence[, "fit"]), unname(q * by_hand),
                  tolerance = METH_TOL, label = paste(nm, "confidence"))
