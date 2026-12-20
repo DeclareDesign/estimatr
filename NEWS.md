@@ -8,6 +8,10 @@ With one unit or cluster in an arm, no two of that arm are ever observed togethe
 
 The documentation said that the variance from a named vector or matrix of probabilities is valid for any design. It assumes that units were assigned independently, and it can be far too small when clusters were. Pass an `ra_declaration`.
 
+### `horvitz_thompson()` standard errors are corrected when units do not divide evenly among three or more arms
+
+When the units, or the clusters, of a design or of one of its blocks do not divide evenly among three or more arms, `randomizr` varies the arm sizes from draw to draw. The variance used the average size as if it were fixed, which made standard errors too small when outcomes are far from zero: with three equal arms, coverage of a nominal 95% interval was 66% in a simulation with 15 blocks of 4 and 78% with blocks of 10, and in small designs the standard error was often `NA`. The variance now averages over the sizes the design can produce. Two-arm designs, and designs that divide evenly, are unaffected.
+
 ### Designs and contrasts that are now refused
 
 `horvitz_thompson()` refuses a design in which some unit has probability 0 of either condition, since the average effect over all units is then not identified. `difference_in_means()` refuses a standard error for a clustered design without blocks when one condition has a single cluster, as it already did with blocks; `se_type = "none"` returns the estimate. Both functions refuse the same label for `condition1` and `condition2`.

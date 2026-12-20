@@ -457,6 +457,7 @@ ht_prs_declaration <- function(decl, pi1, pi2, row_idx,
     return(list(pi1 = pi1, pi2 = pi2, design = "clustered",
                 clusters = clusters, K = K,
                 pi2_k = pi2_k, pi1_k = pi1_k,
+                both_extra = ht_both_extra(decl$probabilities_matrix[1L, ], K, c1_col, c2_col),
                 is_simple = is_simple))
   }
 
@@ -482,7 +483,8 @@ ht_prs_declaration <- function(decl, pi1, pi2, row_idx,
 
   # ra_complete (plain complete randomization)
   list(pi1 = pi1, pi2 = pi2, design = "complete",
-       N_total = N_total, pi2_b = pi2[1L], pi1_b = pi1[1L])
+       N_total = N_total, pi2_b = pi2[1L], pi1_b = pi1[1L],
+       both_extra = ht_both_extra(decl$probabilities_matrix[1L, ], N_total, c1_col, c2_col))
 }
 
 # Grouping key for the cluster-level aggregations in the variance. See the
@@ -501,19 +503,21 @@ ht_block_info <- function(decl, has_clusters, c1_col, c2_col) {
   if (has_clusters) {
     uniq_cl <- !duplicated(decl$clusters)
     cl_blks <- blk_full[uniq_cl]
-    cl_pi2  <- pm[uniq_cl, c2_col]
-    cl_pi1  <- pm[uniq_cl, c1_col]
+    cl_pm   <- pm[uniq_cl, , drop = FALSE]
     cl_tbl  <- table(cl_blks)
     info <- lapply(block_levels, function(b) {
-      in_b <- cl_blks == b
-      list(N_b = as.integer(blk_tbl[b]), K_b = as.integer(cl_tbl[b]),
-           pi2_b = cl_pi2[in_b][1L], pi1_b = cl_pi1[in_b][1L])
+      pm_b <- cl_pm[match(b, as.character(cl_blks)), ]
+      K_b <- as.integer(cl_tbl[b])
+      list(N_b = as.integer(blk_tbl[b]), K_b = K_b,
+           pi2_b = pm_b[[c2_col]], pi1_b = pm_b[[c1_col]],
+           both_extra = ht_both_extra(pm_b, K_b, c1_col, c2_col))
     })
   } else {
     info <- lapply(block_levels, function(b) {
-      in_b <- blk_full == b
-      list(N_b = as.integer(blk_tbl[b]),
-           pi2_b = pm[in_b, c2_col][1L], pi1_b = pm[in_b, c1_col][1L])
+      pm_b <- pm[match(b, as.character(blk_full)), ]
+      N_b <- as.integer(blk_tbl[b])
+      list(N_b = N_b, pi2_b = pm_b[[c2_col]], pi1_b = pm_b[[c1_col]],
+           both_extra = ht_both_extra(pm_b, N_b, c1_col, c2_col))
     })
   }
   names(info) <- block_levels
@@ -522,50 +526,50 @@ ht_block_info <- function(decl, has_clusters, c1_col, c2_col) {
 
 # ---- joint probability helpers ----
 
-# Pure-R equivalent of estimatr's gen_joint_pr_complete, for two-arm designs.
-# Handles non-integer m = pi * K by mixing floor/ceil probabilities.
-gen_jpr_complete <- function(pi, K) {
-  m   <- pi * K
-  m_f <- floor(m)
-  r   <- m %% 1
-  nc  <- K - m_f
-  pi11 <- r * ((m_f + 1) / K) * (m_f / (K - 1)) +
-          (1 - r) * (m_f / K) * (max(m_f - 1, 0) / (K - 1))
-  pi00 <- r * (max(nc - 1, 0) / K) * (max(nc - 2, 0) / (K - 1)) +
-          (1 - r) * (nc / K) * (max(nc - 1, 0) / (K - 1))
-  list(pi11 = pi11, pi00 = pi00)
+# Probability that conditions `a` and `b` each receive one of the units left
+# over when the arm sizes `prs * n` are not whole numbers. randomizr gives every
+# arm floor(prs * n) units and draws the arms that get one more without
+# replacement, with probability proportional to the fractional parts.
+ht_both_extra <- function(prs, n, a, b) {
+  extra <- prs * n - floor(prs * n + 1e-8)
+  extra[extra < 1e-8] <- 0
+  left <- round(sum(extra))
+  if (left < 2 || extra[a] == 0 || extra[b] == 0) return(0)
+  open <- extra[extra > 0]
+  if (max(open) - min(open) < 1e-8) {
+    k <- length(open)
+    return(left * (left - 1) / (k * (k - 1)))
+  }
+  # `wanted` are the arms of the pair still to be drawn.
+  both <- function(open, left, wanted) {
+    if (length(wanted) == 0L) return(1)
+    if (left < length(wanted)) return(0)
+    sum(vapply(names(open), function(arm) {
+      open[[arm]] / sum(open) *
+        both(open[names(open) != arm], left - 1, setdiff(wanted, arm))
+    }, numeric(1)))
+  }
+  names(extra) <- seq_along(extra)
+  both(extra[extra > 0], left, as.character(c(a, b)))
 }
 
-# Young's coefficient for the treated-treated block given marginal pi and
-# joint pi11. Works for non-integer m (general form of -(K-m)/(K*(m-1))).
-ht_c11 <- function(pi2, pi11) if (pi11 > 0) 1 - pi2^2 / pi11 else 0
-ht_c00 <- function(pi1, pi00) if (pi00 > 0) 1 - pi1^2 / pi00 else 0
-ht_crs <- function(pi2, pi11) if (pi11 < pi2) (pi11 - pi2^2) / (pi11 - pi2) else 0
-
-# Young's coefficients A_ij = 1 - pi_i pi_j / pi_ij for the three kinds of
-# pair (both in condition2, both in condition1, one of each) under complete
-# randomization of n units with m2 = pi2*n in condition2 and m1 = pi1*n in
-# condition1. Exchangeability gives
-#   pi_22 = m2(m2-1)/(n(n-1)), pi_11 = m1(m1-1)/(n(n-1)), pi_21 = m2 m1/(n(n-1))
-# so the cross coefficient collapses to 1/n for any complete design.
-#
-# With two arms m1 = n - m2, and the design may imply a non-integer m2, in
-# which case the realized count is floor(m2) or floor(m2)+1. gen_jpr_complete
-# averages over that mixture, so two-arm contrasts keep that path. With more
-# than two arms m1 is a free quantity and the closed forms below apply.
-ht_coefs <- function(pi2, pi1, n) {
-  if (abs(pi2 + pi1 - 1) < 1e-10) {
-    jpr <- gen_jpr_complete(pi2, n)
-    return(list(c22 = ht_c11(pi2, jpr$pi11),
-                c11 = ht_c00(pi1, jpr$pi00),
-                c21 = ht_crs(pi2, jpr$pi11)))
-  }
-  m2 <- pi2 * n
-  m1 <- pi1 * n
+# Joint assignment probabilities of two distinct units under complete
+# randomization of n units: both in condition2, both in condition1, and one in
+# each. Arm sizes that are not whole numbers are realized as the floor or one
+# more, so the expected counts of pairs average over that draw. Putting the
+# expected size into m(m - 1) instead understates the pairs, and with three
+# arms of a block of ten it gave standard errors a third too small.
+ht_joint_prs <- function(pi2, pi1, n, both_extra) {
+  if (n < 2) return(list(p22 = 0, p11 = 0, p21 = 0))
+  m2 <- floor(pi2 * n + 1e-8)
+  m1 <- floor(pi1 * n + 1e-8)
+  r2 <- max(pi2 * n - m2, 0)
+  r1 <- max(pi1 * n - m1, 0)
+  pairs <- n * (n - 1)
   list(
-    c22 = if (m2 > 1) 1 - m2 * (n - 1) / (n * (m2 - 1)) else 0,
-    c11 = if (m1 > 1) 1 - m1 * (n - 1) / (n * (m1 - 1)) else 0,
-    c21 = 1 / n
+    p22 = (m2 * (m2 - 1) + 2 * m2 * r2) / pairs,
+    p11 = (m1 * (m1 - 1) + 2 * m1 * r1) / pairs,
+    p21 = (m2 * m1 + m2 * r1 + m1 * r2 + both_extra) / pairs
   )
 }
 
@@ -573,18 +577,22 @@ ht_coefs <- function(pi2, pi1, n) {
 # (a whole sample, a block, or a set of clusters). Y2_g and Y1_g are the IPW
 # outcomes of the group's units in each condition. Returns the numerator; the
 # caller divides by N^2 once.
-ht_group_contrib <- function(Y2_g, Y1_g, pi2, pi1, n) {
-  cf <- ht_coefs(pi2, pi1, n)
+ht_group_contrib <- function(Y2_g, Y1_g, pi2, pi1, n, both_extra) {
+  jpr <- ht_joint_prs(pi2, pi1, n, both_extra)
   S2 <- sum(Y2_g); Q2 <- sum(Y2_g^2)
   S1 <- sum(Y1_g); Q1 <- sum(Y1_g^2)
-  # An arm that holds at most one unit never shows two of its units together,
-  # so their cross terms are not identified and the coefficient above is 0.
-  # Young's inequality bounds them, as in ht_var_custom(): y_i^2 once per
-  # partner, estimated by Z_i y_i^2 / pi_i, which is pi_i * Y_i^2.
-  unpaired2 <- if (pi2 * n <= 1 + 1e-10) (n - 1) * pi2 * Q2 else 0
-  unpaired1 <- if (pi1 * n <= 1 + 1e-10) (n - 1) * pi1 * Q1 else 0
-  Q2 + Q1 + cf$c22 * (S2^2 - Q2) + cf$c11 * (S1^2 - Q1) - 2 * cf$c21 * S2 * S1 +
-    unpaired2 + unpaired1
+  # Young's coefficient, 1 - pi_i pi_j / pi_ij, for a pair the design can show.
+  # A pair it can never show is not identified: Young's inequality bounds it, as
+  # in ht_var_custom(), by y_i^2 once per partner, estimated by
+  # Z_i y_i^2 / pi_i, which is pi_i * Y_i^2.
+  coefficient <- function(a, b, p) if (p > 1e-12) 1 - a * b / p else 0
+  hidden <- function(p) if (p > 1e-12) 0 else n - 1
+  Q2 + Q1 +
+    coefficient(pi2, pi2, jpr$p22) * (S2^2 - Q2) +
+    coefficient(pi1, pi1, jpr$p11) * (S1^2 - Q1) -
+    2 * coefficient(pi2, pi1, jpr$p21) * S2 * S1 +
+    (hidden(jpr$p22) + hidden(jpr$p21)) * pi2 * Q2 +
+    (hidden(jpr$p11) + hidden(jpr$p21)) * pi1 * Q1
 }
 
 # ---- Young's inequality variance ----
@@ -593,12 +601,14 @@ ht_youngs <- function(Y2, Y1, N, prs, t2, t1) {
   switch(prs$design,
     simple           = ht_var_simple(Y2, Y1, N),
     complete         = ht_var_complete(Y2, Y1, N,
-                                       prs$N_total, prs$pi2_b, prs$pi1_b),
+                                       prs$N_total, prs$pi2_b, prs$pi1_b,
+                                       prs$both_extra),
     blocked          = ht_var_blocked(Y2, Y1, N, t2, t1,
                                       prs$blocks, prs$block_info),
     clustered        = ht_var_clustered(Y2, Y1, N, t2, t1,
                                         prs$clusters, prs$K,
-                                        prs$pi2_k, prs$pi1_k, prs$is_simple),
+                                        prs$pi2_k, prs$pi1_k, prs$is_simple,
+                                        prs$both_extra),
     blocked_clustered = ht_var_blocked_clustered(Y2, Y1, N, t2, t1,
                                                   prs$blocks, prs$clusters,
                                                   prs$block_info),
@@ -614,8 +624,8 @@ ht_var_simple <- function(Y2, Y1, N) {
 }
 
 # Complete randomization: O(1) scalar formula (no matrix needed).
-ht_var_complete <- function(Y2, Y1, N, n_units, pi2, pi1) {
-  ht_group_contrib(Y2, Y1, pi2, pi1, n_units) / N^2
+ht_var_complete <- function(Y2, Y1, N, n_units, pi2, pi1, both_extra) {
+  ht_group_contrib(Y2, Y1, pi2, pi1, n_units, both_extra) / N^2
 }
 
 # Blocked complete randomization: sum within-block contributions.
@@ -626,20 +636,21 @@ ht_var_blocked <- function(Y2, Y1, N, t2, t1, blocks, block_info) {
     bi <- block_info[[b]]
     Y2_b <- Y2[b_t2 == b]; Y1_b <- Y1[b_t1 == b]
     if (length(Y2_b) == 0L && length(Y1_b) == 0L) next
-    varN2 <- varN2 + ht_group_contrib(Y2_b, Y1_b, bi$pi2_b, bi$pi1_b, bi$N_b)
+    varN2 <- varN2 + ht_group_contrib(Y2_b, Y1_b, bi$pi2_b, bi$pi1_b, bi$N_b, bi$both_extra)
   }
   varN2 / N^2
 }
 
 # Clustered: aggregate to cluster-level IPW sums, then apply complete formula
 # at cluster level (or simple formula for simple cluster randomization).
-ht_var_clustered <- function(Y2, Y1, N, t2, t1, clusters, K, pi2_k, pi1_k, is_simple) {
+ht_var_clustered <- function(Y2, Y1, N, t2, t1, clusters, K, pi2_k, pi1_k, is_simple,
+                             both_extra) {
   cl_t2 <- clusters[t2]; cl_t1 <- clusters[t1]
   Y2_cl <- as.numeric(tapply(Y2, cl_t2, sum))
   Y1_cl <- as.numeric(tapply(Y1, cl_t1, sum))
   if (is_simple)
     return(ht_var_simple(Y2_cl, Y1_cl, N))
-  ht_var_complete(Y2_cl, Y1_cl, N, K, pi2_k, pi1_k)
+  ht_var_complete(Y2_cl, Y1_cl, N, K, pi2_k, pi1_k, both_extra)
 }
 
 # Blocked + clustered: aggregate to cluster level within each block,
@@ -656,7 +667,7 @@ ht_var_blocked_clustered <- function(Y2, Y1, N, t2, t1,
     if (length(Y2_b) == 0L && length(Y1_b) == 0L) next
     Y2_cl <- if (length(Y2_b)) as.numeric(tapply(Y2_b, cl_t2_b, sum)) else numeric(0)
     Y1_cl <- if (length(Y1_b)) as.numeric(tapply(Y1_b, cl_t1_b, sum)) else numeric(0)
-    varN2 <- varN2 + ht_group_contrib(Y2_cl, Y1_cl, bi$pi2_b, bi$pi1_b, bi$K_b)
+    varN2 <- varN2 + ht_group_contrib(Y2_cl, Y1_cl, bi$pi2_b, bi$pi1_b, bi$K_b, bi$both_extra)
   }
   varN2 / N^2
 }
