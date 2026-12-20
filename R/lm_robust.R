@@ -10,7 +10,10 @@
 #' @param data (optional) A `data.frame`
 #' @param weights (optional) The bare (unquoted) name of the weights variable
 #' @param subset (optional) A bare (unquoted) expression specifying a subset
-#' @param clusters (optional) A bare (unquoted) name of the cluster variable
+#' @param clusters (optional) A bare (unquoted) name of the cluster variable.
+#'   If a regressor takes a single value in every cluster but one, its
+#'   clustered standard error leaves that cluster out and is far too small,
+#'   and the fit warns.
 #' @param fixed_effects (optional) A one-sided formula of fixed effects to
 #'   absorb rather than expand into dummy columns, such as `~ blockID` or
 #'   `~ block + year`. Each variable is demeaned within the groups before OLS
@@ -215,6 +218,8 @@ lm_robust <- function(formula,
   fe_lev <- NULL
   yoriginal <- NULL
 
+  X_written <- model_data[["design_matrix"]]
+
   if (has_fe) {
     yoriginal  <- as.matrix(model_data[["outcome"]])
     model_data <- demean_fes(model_data)
@@ -332,6 +337,15 @@ lm_robust <- function(formula,
     model_data = model_data,
     formula = formula
   )
+
+  if (!is.null(model_data[["cluster"]])) {
+    nuisance <- from_many_levels(model_data, attr(X_written, "assign"))
+    warn_one_cluster(
+      return_list, X_written, colnames(X_written)[!nuisance],
+      model_data[["cluster"]], model_data[["weights"]],
+      constant = has_fe || attr(model_data$terms, "intercept") == 1
+    )
+  }
 
   if (has_fe) {
     return_list <- fe_full_scale(return_list, yoriginal, model_data)

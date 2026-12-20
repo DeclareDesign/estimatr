@@ -1,0 +1,94 @@
+# The test suite with the C++ compiled under the address and undefined
+# behaviour sanitizers.
+#
+# An invalid memory read or an undefined operation can return a plausible
+# number on one platform and end the R process on another. One did: with every
+# regressor dropped, Eigen divided an integer by zero, which is fatal on x86
+# and returns 0 on arm64. This job stops at the operation itself, whatever the
+# platform would have made of it.
+#
+# -UNDEBUG undoes the -DNDEBUG that R passes to every compile, which turns
+# Eigen's own index and dimension checks back on. They catch an index that is
+# wrong but still lands inside the buffer, which the address sanitizer cannot.
+#
+# Only estimatr is instrumented. R and the dependencies are ordinary binaries,
+# so the sanitizer runtime has to be preloaded, and libstdc++ with it: R does
+# not link libstdc++, and without it the runtime aborts at the first C++
+# exception. Leak detection is off because R does not free its heap on exit.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+name: sanitizers.yaml
+
+permissions: read-all
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sanitizers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      NOT_CRAN: true
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: always
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+
+      - name: Install estimatr with the sanitizers
+        run: |
+          cat > "$RUNNER_TEMP/Makevars" <<'EOF'
+          CXXFLAGS = -g -O1 -fno-omit-frame-pointer -UNDEBUG -fsanitize=address,undefined -fno-sanitize-recover=undefined
+          LDFLAGS += -fsanitize=address,undefined
+          EOF
+          mkdir "$RUNNER_TEMP/lib"
+          # The test load is skipped because the runtime is not preloaded here.
+          R_MAKEVARS_USER="$RUNNER_TEMP/Makevars" R CMD INSTALL \
+            --no-test-load --no-byte-compile --library="$RUNNER_TEMP/lib" .
+          # A build that ignored the flags would pass everything below.
+          nm -D "$RUNNER_TEMP/lib/estimatr/libs/estimatr.so" > "$RUNNER_TEMP/symbols"
+          grep -q __asan_report "$RUNNER_TEMP/symbols"
+          grep -q __ubsan_handle "$RUNNER_TEMP/symbols"
+
+      - name: Run the tests
+        run: |
+          cat > "$RUNNER_TEMP/run.R" <<'EOF'
+          lib <- file.path(Sys.getenv("RUNNER_TEMP"), "lib")
+          .libPaths(c(lib, .libPaths()))
+          library(testthat)
+          library(estimatr)
+          stopifnot(
+            "the sanitized build is not the one loaded" =
+              normalizePath(dirname(find.package("estimatr"))) == normalizePath(lib)
+          )
+          res <- as.data.frame(test_dir(
+            "tests/testthat",
+            package = "estimatr", load_package = "installed",
+            reporter = "check", stop_on_failure = FALSE
+          ))
+          cat(sum(res$passed), "assertions passed in", length(unique(res$file)), "files\n")
+          stopifnot(
+            "a test failed" = sum(res$failed) == 0,
+            "a test errored" = !any(res$error),
+            "fewer than 9000 assertions ran" = sum(res$passed) >= 9000
+          )
+          EOF
+          export ASAN_OPTIONS=detect_leaks=0
+          export UBSAN_OPTIONS=print_stacktrace=1
+          export R_LIBS="$RUNNER_TEMP/lib"
+          LD_PRELOAD="$(gcc -print-file-name=libasan.so) $(gcc -print-file-name=libstdc++.so)" \
+            Rscript "$RUNNER_TEMP/run.R"

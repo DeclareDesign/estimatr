@@ -46,6 +46,71 @@ add_cis_pvals <- function(return_frame, alpha, ci, ttest = TRUE,
   }
 }
 
+# A regressor that takes one value in every cluster but one, as a treatment
+# given to a single cluster does, has a score in that cluster of exactly zero by
+# the normal equations. Every clustered variance is built from those scores and
+# so leaves out the one cluster that decides the coefficient: with one of ten
+# clusters treated it averages a tenth of the true variance under each se_type,
+# while with two treated CR2 is unbiased. `columns` names the candidates in `X`,
+# the design before any fixed effects are taken out. `constant` says that the model spans
+# the constant; without it the argument needs the common value to be zero.
+warn_one_cluster <- function(return_list, X, columns, cluster, weights, constant) {
+  if (is.null(cluster) || return_list[["se_type"]] == "none") {
+    return(invisible(NULL))
+  }
+  se <- as.matrix(return_list[["std.error"]])
+  reported <- rownames(as.matrix(return_list[["coefficients"]]))[rowSums(!is.na(se)) > 0]
+  rows <- if (is.null(weights)) seq_along(cluster) else which(weights > 0)
+  cluster <- cluster[rows]
+  first <- rows[!duplicated(cluster)]
+  if (length(first) < 2L) return(invisible(NULL))
+
+  in_one <- function(x) {
+    # Three clusters hold the common value at least twice, so a column that
+    # varies across clusters is passed over without reading all of it.
+    common <- if (!constant) {
+      0
+    } else if (length(first) == 2L) {
+      x[first]
+    } else {
+      head <- x[first[1:3]]
+      head[duplicated(head)]
+    }
+    for (value in unique(common)) {
+      odd <- cluster[x[rows] != value]
+      if (length(odd) > 0L && all(odd == odd[1L])) return(TRUE)
+    }
+    FALSE
+  }
+  candidates <- intersect(columns, reported)
+  named <- candidates[vapply(candidates, function(j) in_one(X[, j]), logical(1))]
+  if (length(named) > 0L) {
+    one <- length(named) == 1L
+    warning(
+      paste(named, collapse = ", "), if (one) " takes" else " each take",
+      " a single value in every cluster but one, so ",
+      if (one) "its standard error leaves" else "their standard errors leave",
+      " out the variation of that cluster and ", if (one) "is" else "are",
+      " far too small under every clustered `se_type`. One cluster does not ",
+      "show how much clusters in its condition vary.",
+      call. = FALSE
+    )
+  }
+  invisible(NULL)
+}
+
+# Columns built from a factor of three or more levels. Dummies for clusters, or
+# for strata that hold one cluster each, are ordinary controls whose own
+# standard errors nobody reads.
+from_many_levels <- function(model_data, assign) {
+  levels <- stats::.getXlevels(model_data[["terms"]], model_data[["model_frame"]])
+  many <- names(levels)[lengths(levels) > 2L]
+  in_term <- attr(model_data[["terms"]], "factors")
+  if (length(many) == 0L || length(in_term) == 0L) return(rep(FALSE, length(assign)))
+  exempt <- colSums(in_term[rownames(in_term) %in% many, , drop = FALSE] > 0) > 0
+  c(FALSE, exempt)[assign + 1L]
+}
+
 lm_return <- function(return_list, model_data, formula,
                       lin_interactions = NULL, lin_treatment = NULL,
                       unidentified = NULL) {

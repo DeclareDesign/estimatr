@@ -23,9 +23,11 @@
 #' Intervals use the degrees of freedom of the fit's own t tests, so the
 #' confidence interval where every regressor is 0 is [confint()]'s for the
 #' intercept. Where each coefficient has its own (`se_type = "CR2"` or `"CR3"`,
-#' or a `df_type`), a prediction takes the smallest among the coefficients it
-#' involves, an approximation; [lh_robust()] computes the degrees of freedom of
-#' a particular linear combination.
+#' or a `df_type`), so does each prediction, and they are the ones
+#' [lh_robust()] gives the same linear combination. They depend on the design,
+#' which is rebuilt from the data named in the fit's call. If those data are
+#' gone or have changed, the smallest degrees of freedom among the coefficients
+#' the prediction involves are used, with a warning.
 #'
 #' The prediction intervals are for a single observation at each case in
 #' `newdata` with error variance(s) `pred.var`. The default is to assume that
@@ -154,8 +156,7 @@ predict.lm_robust <- function(object,
     )
 
     if (interval != "none") {
-      df <- apply(X[, !beta_na, drop = FALSE], 1, contrast_df,
-                  df = reference_df(object)[!beta_na])
+      df <- contrast_df_function(object)(X[, !beta_na, drop = FALSE])
       tval <- qt(alpha / 2, df, lower.tail = FALSE)
 
       if (interval == "prediction") {
@@ -206,24 +207,129 @@ predict.lm_robust <- function(object,
   }
 }
 
-# The degrees of freedom of the fit's t tests, one per coefficient. A fit with
-# `ci = FALSE` carries none.
+# The degrees of freedom of the fit's t tests, one per estimated coefficient. A
+# fit with `ci = FALSE` carries none, and takes those the same call has by
+# default, except that a Satterthwaite or Welch approximation is left as NA for
+# contrast_df_function() to work out.
 reference_df <- function(object) {
-  df <- as.vector(object$df)
-  if (all(is.na(df))) df[] <- object$df.residual
+  df <- as.vector(object$df)[!is.na(as.vector(coef(object)))]
+  if (!all(is.na(df)) || has_contrast_df(object)) return(df)
+  df[] <- if (isTRUE(object[["clustered"]])) object$nclusters - 1 else object$df.residual
   df
 }
 
-# The degrees of freedom for a linear combination of the coefficients. Most
-# se_types give every coefficient the same one. Under a Satterthwaite or Welch
-# approximation they differ, and the combination's own needs the design, which
-# a fit does not store: the smallest among the coefficients it loads on stands
-# in, and is exact when it loads on one.
-contrast_df <- function(x, df) {
-  if (anyNA(x)) return(NA_real_)
-  loads <- abs(x) > 1e-10 * max(abs(x))
-  if (!any(loads) || all(is.na(df[loads]))) return(NA_real_)
-  min(df[loads], na.rm = TRUE)
+# Whether each linear combination of the coefficients has degrees of freedom of
+# its own, or every one shares the same.
+has_contrast_df <- function(object) {
+  object[["se_type"]] %in% c("CR2", "CR3") ||
+    (identical(object[["se_type"]], "HC2") &&
+       !identical(call_df_type(object) %||% "residual", "residual"))
+}
+
+# A fit does not record its `df_type`, which the call does.
+call_df_type <- function(object) {
+  eval(object[["call"]][["df_type"]], environment(object[["terms"]]))
+}
+
+# A function giving the degrees of freedom of each row of `L`, a matrix of
+# weights on the estimated coefficients. Where combinations have their own, they
+# depend on the design, which a fit does not store: it is rebuilt from the call
+# and the fit repeated with the rows as hypotheses, so an interval here is the
+# one lh_robust() gives. The design is rebuilt at most once, and only when some
+# row needs it. Where it cannot be, the smallest degrees of freedom among the
+# coefficients a row loads on stand in, with a warning. A fit with several
+# outcomes always takes that approximation.
+contrast_df_function <- function(object) {
+  df <- reference_df(object)
+  loads_on <- function(l) abs(l) > 1e-10 * max(abs(l))
+  smallest <- function(l) {
+    d <- df[loads_on(l)]
+    if (all(is.na(d))) NA_real_ else min(d, na.rm = TRUE)
+  }
+  own_df <- NULL
+
+  function(L) {
+    L <- rbind(L)
+    out <- rep(NA_real_, nrow(L))
+    known <- !is.na(rowSums(L)) & rowSums(abs(L)) > 0
+    if (!has_contrast_df(object)) {
+      out[known] <- df[1L]
+      return(out)
+    }
+    n_loads <- integer(nrow(L))
+    n_loads[known] <- apply(L[known, , drop = FALSE], 1, function(l) sum(loads_on(l)))
+    simple <- known & n_loads == 1L & !all(is.na(df))
+    if (NCOL(coef(object)) > 1L) simple <- known
+    out[simple] <- apply(L[simple, , drop = FALSE], 1, smallest)
+
+    needed <- which(known & !simple)
+    if (!length(needed)) return(out)
+    if (is.null(own_df)) own_df <<- refit_df_function(object)
+    rows <- unique(L[needed, , drop = FALSE])
+    key <- function(m) do.call(paste, c(asplit(m, 2), sep = "\r"))
+    values <- tryCatch(own_df(rows), error = function(e) e)
+    if (inherits(values, "error")) {
+      if (all(is.na(df))) {
+        df[] <<- if (isTRUE(object[["clustered"]])) object$nclusters - 1 else object$df.residual
+      }
+      warning(
+        "The degrees of freedom of an interval or test that combines several ",
+        "coefficients could not be computed, because the data of this fit ",
+        "could not be rebuilt from its call. The smallest among those ",
+        "coefficients' is used, which is an approximation. ",
+        conditionMessage(values),
+        call. = FALSE
+      )
+      out[needed] <- apply(L[needed, , drop = FALSE], 1, smallest)
+    } else {
+      out[needed] <- values[match(key(L[needed, , drop = FALSE]), key(rows))]
+    }
+    out
+  }
+}
+
+# The fit again, on the rebuilt design, with the rows of `L` as hypotheses.
+refit_df_function <- function(object) {
+  force(object)
+  fit_args <- NULL
+  function(L) {
+    if (is.null(fit_args)) fit_args <<- refit_arguments(object)
+    fit <- suppressWarnings(suppressMessages(
+      do.call(lm_robust_fit, c(fit_args, list(linear_hypothesis = L)))
+    ))
+    stored <- as.vector(object$df)[!is.na(coef(object))]
+    # check_rebuilt_data() cannot see an edited cluster variable; this can.
+    if (!all(is.na(stored)) &&
+        !isTRUE(all.equal(unname(fit$df), stored, tolerance = 1e-6))) {
+      stop("The data of the call no longer give this fit's degrees of freedom.",
+           call. = FALSE)
+    }
+    fit[["hypothesis_df"]]
+  }
+}
+
+refit_arguments <- function(object) {
+  if (isTRUE(object[["fes"]])) {
+    stop("The fit absorbs `fixed_effects`.", call. = FALSE)
+  }
+  is_iv <- inherits(object, "iv_robust")
+  model_data <- if (is_iv) {
+    rebuild_model_data(object, object[["formula"]], estimator = "iv")
+  } else {
+    rebuild_model_data(object, stats::formula(object[["terms"]]))
+  }
+  X <- if (is_iv) model.matrix(object, component = "projected") else model.matrix(object)
+  list(
+    y = model_data[["outcome"]],
+    X = X[, !is.na(coef(object)), drop = FALSE],
+    weights = model_data[["weights"]],
+    cluster = model_data[["cluster"]],
+    ci = TRUE,
+    se_type = object[["se_type"]],
+    has_int = attr(model_data[["terms"]], "intercept"),
+    return_fit = FALSE,
+    df_type = if (identical(object[["se_type"]], "HC2")) call_df_type(object)
+  )
 }
 
 # get_X() builds an iv_robust design from the regressors' terms, so lm_robust's

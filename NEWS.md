@@ -8,6 +8,10 @@ With one unit or cluster in an arm, no two of that arm are ever observed togethe
 
 The documentation said that the variance from a named vector or matrix of probabilities is valid for any design. It assumes that units were assigned independently, and it can be far too small when clusters were. Pass an `ra_declaration`.
 
+### `horvitz_thompson()` standard errors are corrected when units do not divide evenly among three or more arms
+
+When the units, or the clusters, of a design or of one of its blocks do not divide evenly among three or more arms, `randomizr` varies the arm sizes from draw to draw. The variance used the average size as if it were fixed, which made standard errors too small when outcomes are far from zero: with three equal arms, coverage of a nominal 95% interval was 66% in a simulation with 15 blocks of 4 and 78% with blocks of 10, and in small designs the standard error was often `NA`. The variance now averages over the sizes the design can produce. Two-arm designs, and designs that divide evenly, are unaffected.
+
 ### Designs and contrasts that are now refused
 
 `horvitz_thompson()` refuses a design in which some unit has probability 0 of either condition, since the average effect over all units is then not identified. `difference_in_means()` refuses a standard error for a clustered design without blocks when one condition has a single cluster, as it already did with blocks; `se_type = "none"` returns the estimate. Both functions refuse the same label for `condition1` and `condition2`.
@@ -16,9 +20,13 @@ The documentation said that the variance from a named vector or matrix of probab
 
 A regressor the instruments do not identify still comes back as `NA` beside the fit without it. The notice was a message calling the regressor collinear with the others, which it need not be. It is now a warning that names the regressor, says it is not identified, and says the other estimates assume it has no effect on the outcome.
 
+### A treatment given to one cluster gets a warning
+
+`lm_robust()` and `lm_lin()` with `clusters` now warn when a regressor takes a single value in every cluster but one, as a treatment given to one cluster does. That cluster's score is zero by construction, so its standard error leaves out the one cluster that decides the estimate: with one of ten clusters treated, the variance averaged a tenth of the true one under every clustered `se_type`. The numbers are unchanged. The dummies of a factor with three or more levels do not warn, and `lm_lin()` checks only the treatment.
+
 ### Intervals from `predict()` and emmeans use the fit's degrees of freedom
 
-Both used the residual degrees of freedom whatever the standard errors, so on a clustered fit the intervals were too narrow, and the prediction with every regressor at 0 disagreed with `confint()` for the intercept. They now use those of the coefficients. Where coefficients differ, as under CR2, a prediction takes the smallest among those it involves.
+Both used the residual degrees of freedom whatever the standard errors, so on a clustered fit the intervals were too narrow, and the prediction with every regressor at 0 disagreed with `confint()` for the intercept. They now use those of the coefficients. Where coefficients have their own, as under CR2, CR3, and `df_type`, so does each prediction and each emmeans contrast, and they are the ones `lh_robust()` and `clubSandwich::linear_contrast()` give the same linear combination. They depend on the design, which is rebuilt from the data in the fit's call; if those data are gone or have changed, the smallest among the coefficients involved is used, with a warning. emmeans on a fit with several outcomes always uses the smallest. A fit with `ci = FALSE` gets the same intervals as one without it.
 
 ## Fixes
 

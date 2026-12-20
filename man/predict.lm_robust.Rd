@@ -83,9 +83,11 @@ where \eqn{\Sigma} is the estimated variance-covariance matrix from
 Intervals use the degrees of freedom of the fit's own t tests, so the
 confidence interval where every regressor is 0 is \code{\link[=confint]{confint()}}'s for the
 intercept. Where each coefficient has its own (\code{se_type = "CR2"} or \code{"CR3"},
-or a \code{df_type}), a prediction takes the smallest among the coefficients it
-involves, an approximation; \code{\link[=lh_robust]{lh_robust()}} computes the degrees of freedom of
-a particular linear combination.
+or a \code{df_type}), so does each prediction, and they are the ones
+\code{\link[=lh_robust]{lh_robust()}} gives the same linear combination. They depend on the design,
+which is rebuilt from the data named in the fit's call. If those data are
+gone or have changed, the smallest degrees of freedom among the coefficients
+the prediction involves are used, with a warning.
 
 The prediction intervals are for a single observation at each case in
 \code{newdata} with error variance(s) \code{pred.var}. The default is to assume that

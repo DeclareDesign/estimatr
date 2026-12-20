@@ -1,28 +1,5 @@
 # Defects found by the 2026-12-19 code review, one section per finding.
 
-# Every assignment of a design, with the true variance of the estimates and the
-# mean of the variances reported.
-enumerate_design <- function(y0, y1, Z, fit) {
-  draws <- apply(Z, 2, function(z) {
-    m <- fit(data.frame(y = ifelse(z == 1, y1, y0), z = z))
-    c(unname(coef(m)), unname(m$std.error)^2)
-  })
-  list(
-    draws = draws,
-    truth = mean((draws[1, ] - mean(draws[1, ]))^2),
-    reported = mean(draws[2, ])
-  )
-}
-
-complete_assignments <- function(n, m) {
-  combn(n, m, function(treated) as.integer(seq_len(n) %in% treated))
-}
-
-ht_fit <- function(design) {
-  force(design)
-  function(d) horvitz_thompson(y ~ z, data = d, condition_prs = design)
-}
-
 # ---- Horvitz-Thompson with one unit or cluster in an arm ----
 
 test_that("the variance bound holds with a singleton arm, and is the permutation design's", {

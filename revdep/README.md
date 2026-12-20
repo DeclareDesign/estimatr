@@ -10,19 +10,20 @@
 |collate  |en_US.UTF-8                                         |
 |ctype    |en_US.UTF-8                                         |
 |tz       |America/Chicago                                     |
-|date     |2026-12-01                                          |
+|date     |2026-12-19                                          |
 |pandoc   |3.9.0.2 @ /opt/homebrew/bin/pandoc                  |
 |quarto   |1.10.18 @ /Users/alexandercoppock/.local/bin/quarto |
 
 # Dependencies
 
-|package   |old       |new       |Δ  |
-|:---------|:---------|:---------|:--|
-|estimatr  |2.0.1     |2.1.0     |*  |
-|Formula   |1.2-6     |1.2-6     |   |
-|Rcpp      |1.1.2     |1.1.2     |   |
-|RcppEigen |0.3.4.0.2 |0.3.4.0.2 |   |
-|rlang     |NA        |1.3.0     |*  |
+|package   |old       |new        |Δ  |
+|:---------|:---------|:----------|:--|
+|estimatr  |2.1.0     |2.1.0.9000 |*  |
+|Formula   |1.2-6     |1.2-6      |   |
+|Rcpp      |1.1.2     |1.1.2      |   |
+|RcppEigen |0.5.0.1-1 |0.5.0.1-1  |   |
+|rlang     |NA        |1.3.0      |*  |
+|vctrs     |NA        |0.7.4      |*  |
 
 # Revdeps
 
