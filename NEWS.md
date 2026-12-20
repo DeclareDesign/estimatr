@@ -20,6 +20,10 @@ When the units, or the clusters, of a design or of one of its blocks do not divi
 
 A regressor the instruments do not identify still comes back as `NA` beside the fit without it. The notice was a message calling the regressor collinear with the others, which it need not be. It is now a warning that names the regressor, says it is not identified, and says the other estimates assume it has no effect on the outcome.
 
+### A treatment given to one cluster gets a warning
+
+`lm_robust()` and `lm_lin()` with `clusters` now warn when a regressor takes a single value in every cluster but one, as a treatment given to one cluster does. That cluster's score is zero by construction, so its standard error leaves out the one cluster that decides the estimate: with one of ten clusters treated, the variance averaged a tenth of the true one under every clustered `se_type`. The numbers are unchanged. The dummies of a factor with three or more levels do not warn, and `lm_lin()` checks only the treatment.
+
 ### Intervals from `predict()` and emmeans use the fit's degrees of freedom
 
 Both used the residual degrees of freedom whatever the standard errors, so on a clustered fit the intervals were too narrow, and the prediction with every regressor at 0 disagreed with `confint()` for the intercept. They now use those of the coefficients. Where coefficients have their own, as under CR2, CR3, and `df_type`, so does each prediction and each emmeans contrast, and they are the ones `lh_robust()` and `clubSandwich::linear_contrast()` give the same linear combination. They depend on the design, which is rebuilt from the data in the fit's call; if those data are gone or have changed, the smallest among the coefficients involved is used, with a warning. emmeans on a fit with several outcomes always uses the smallest. A fit with `ci = FALSE` gets the same intervals as one without it.

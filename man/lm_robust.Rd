@@ -28,7 +28,10 @@ lm_robust(
 
 \item{subset}{(optional) A bare (unquoted) expression specifying a subset}
 
-\item{clusters}{(optional) A bare (unquoted) name of the cluster variable}
+\item{clusters}{(optional) A bare (unquoted) name of the cluster variable.
+If a regressor takes a single value in every cluster but one, its
+clustered standard error leaves that cluster out and is far too small,
+and the fit warns.}
 
 \item{fixed_effects}{(optional) A one-sided formula of fixed effects to
 absorb rather than expand into dummy columns, such as \code{~ blockID} or

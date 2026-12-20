@@ -30,7 +30,10 @@ lm_lin(
 
 \item{subset}{(optional) A bare (unquoted) expression specifying a subset}
 
-\item{clusters}{(optional) A bare (unquoted) name of the cluster variable}
+\item{clusters}{(optional) A bare (unquoted) name of the cluster variable.
+If the treatment takes a single value in every cluster but one, its
+clustered standard error leaves that cluster out and is far too small,
+and the fit warns.}
 
 \item{se_type}{(optional) The sort of standard error (see \code{\link[=lm_robust]{lm_robust()}})}
 

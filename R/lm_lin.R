@@ -11,7 +11,10 @@
 #' @param data (optional) A `data.frame`
 #' @param weights (optional) The bare (unquoted) name of the weights variable
 #' @param subset (optional) A bare (unquoted) expression specifying a subset
-#' @param clusters (optional) A bare (unquoted) name of the cluster variable
+#' @param clusters (optional) A bare (unquoted) name of the cluster variable.
+#'   If the treatment takes a single value in every cluster but one, its
+#'   clustered standard error leaves that cluster out and is far too small,
+#'   and the fit warns.
 #' @param se_type (optional) The sort of standard error (see [lm_robust()])
 #' @param df_type (optional) The degrees of freedom (see [lm_robust()])
 #' @param ci (optional) Logical. Whether to compute p-values and confidence intervals.
@@ -352,6 +355,13 @@ lm_lin <- function(formula,
       stringsAsFactors = FALSE
     ),
     lin_treatment = colnames(treatment)
+  )
+
+  # The treatment alone: covariates are controls, and an interaction is confined
+  # to one cluster whenever its treatment is.
+  warn_one_cluster(
+    return_list, X, colnames(treatment), cluster, weights,
+    constant = has_intercept == 1
   )
 
   # `center` already carries the covariates' original names, which is what

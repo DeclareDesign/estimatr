@@ -335,7 +335,8 @@ test_that("CR2 on a singleton cluster's own dummy matches clubSandwich, and is f
   ds$x <- rnorm(nrow(ds))
   ds$d <- as.numeric(ds$cl == n_cl + 1)
   ds$y <- 0.5 * ds$x + rnorm(nrow(ds))
-  fit <- lm_robust(y ~ x + d, data = ds, clusters = cl, se_type = "CR2")
+  expect_warning(fit <- lm_robust(y ~ x + d, data = ds, clusters = cl, se_type = "CR2"),
+                 "^d takes a single value")
   m <- lm(y ~ x + d, data = ds)
   target <- clubSandwich::vcovCR(m, cluster = ds$cl, type = "CR2")
   expect_false(anyNA(fit$std.error))
