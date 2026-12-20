@@ -438,7 +438,7 @@ List lm_variance(Eigen::Map<Eigen::MatrixXd>& X,
   // one coefficient's nor bounded by them.
   const bool has_hypotheses = hypotheses.isNotNull() && cr_adj && ci;
   int n_hypotheses = 0;
-  Eigen::MatrixXd C_hyp, H1c, H2c, H3c, P_hyp;
+  Eigen::MatrixXd C_hyp, MEME;
   if (hypotheses.isNotNull()) {
     n_hypotheses = Rcpp::NumericMatrix(hypotheses).nrow();
   }
@@ -606,10 +606,7 @@ List lm_variance(Eigen::Map<Eigen::MatrixXd>& X,
           for (int h = 0; h < n_hypotheses; ++h) {
             for (int c = 0; c < hm.ncol(); ++c) C_hyp(h, c) = hm(h, c);
           }
-          H1c.resize(n_hypotheses, meat_cols*J);
-          H2c.resize(n_hypotheses, meat_cols*J);
-          H3c.resize(n_hypotheses, meat_cols*J);
-          P_hyp.resize(n_hypotheses, J);
+          MEME.resize(meat_cols, meat_cols*J);
         }
       }
 
@@ -730,12 +727,7 @@ List lm_variance(Eigen::Map<Eigen::MatrixXd>& X,
               H3s.block(0, p_pos, meat_cols, meat_cols) = MEU * Omega_ct;
 
               if (has_hypotheses) {
-                const Eigen::MatrixXd MEc = C_hyp * ME;
-                P_hyp.col(clust_num) = MEc.array().pow(2).rowwise().sum();
-                const Eigen::MatrixXd MEUc = MEc * Xoriginal.block(start_pos, 0, len, meat_cols);
-                H1c.block(0, p_pos, n_hypotheses, meat_cols) = MEUc * M_U_ct;
-                H2c.block(0, p_pos, n_hypotheses, meat_cols) = MEc * X.block(start_pos, 0, len, meat_cols) * M_U_ct;
-                H3c.block(0, p_pos, n_hypotheses, meat_cols) = MEUc * Omega_ct;
+                MEME.block(0, p_pos, meat_cols, meat_cols) = ME * ME.transpose();
               }
             }
           }
@@ -812,8 +804,18 @@ List lm_variance(Eigen::Map<Eigen::MatrixXd>& X,
           dof(j + outcome_ix * r) = dof_j;
         }
       }
+      // Each component is linear in the combination, so a hypothesis's are the
+      // coefficients' premultiplied by its weights. They are formed one
+      // hypothesis at a time: predict() asks for one per row of `newdata`.
       for (int h = 0; h < n_hypotheses; h++) {
-        hypothesis_dof(h) = cr2_satterthwaite(H1c, H2c, H3c, P_hyp, h, meat_cols, J);
+        if (h % 256 == 0) Rcpp::checkUserInterrupt();
+        const Eigen::RowVectorXd c = C_hyp.row(h);
+        const Eigen::MatrixXd cM = c * MEME;
+        Eigen::MatrixXd P_c(1, J);
+        for (int g = 0; g < J; g++) {
+          P_c(0, g) = cM.block(0, g * meat_cols, 1, meat_cols).row(0).dot(c);
+        }
+        hypothesis_dof(h) = cr2_satterthwaite(c * H1s, c * H2s, c * H3s, P_c, 0, meat_cols, J);
       }
     }
   }

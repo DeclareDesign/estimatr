@@ -18,7 +18,7 @@ A regressor the instruments do not identify still comes back as `NA` beside the 
 
 ### Intervals from `predict()` and emmeans use the fit's degrees of freedom
 
-Both used the residual degrees of freedom whatever the standard errors, so on a clustered fit the intervals were too narrow, and the prediction with every regressor at 0 disagreed with `confint()` for the intercept. They now use those of the coefficients. Where coefficients differ, as under CR2, a prediction takes the smallest among those it involves.
+Both used the residual degrees of freedom whatever the standard errors, so on a clustered fit the intervals were too narrow, and the prediction with every regressor at 0 disagreed with `confint()` for the intercept. They now use those of the coefficients. Where coefficients have their own, as under CR2, CR3, and `df_type`, so does each prediction and each emmeans contrast, and they are the ones `lh_robust()` and `clubSandwich::linear_contrast()` give the same linear combination. They depend on the design, which is rebuilt from the data in the fit's call; if those data are gone or have changed, the smallest among the coefficients involved is used, with a warning. emmeans on a fit with several outcomes always uses the smallest. A fit with `ci = FALSE` gets the same intervals as one without it.
 
 ## Fixes
 
