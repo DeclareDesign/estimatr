@@ -33,8 +33,8 @@ cross_assignments <- function(a, b) {
 
 # Every assignment of `n` units to arms with probabilities `prs`, and the
 # probability of each. An arm gets floor(n * prs) units, and the arms that get
-# one more are drawn without replacement. randomizr's own list draws them with
-# replacement, so it holds assignments that conduct_ra() never makes.
+# one more are a set from extra_arms(). Through 2.0.1 randomizr's own list drew
+# them with replacement, so it held assignments that conduct_ra() never makes.
 list_assignments <- function(n, prs, arms) {
   arrange <- function(size) {
     k <- which(size > 0)
@@ -48,24 +48,35 @@ list_assignments <- function(n, prs, arms) {
     }, simplify = FALSE))
   }
   whole <- floor(n * prs + 1e-8)
-  extra <- pmax(round(n * prs - whole, 8), 0)
-  sizes <- list()
-  top_up <- function(size, open, left, p) {
-    if (left == 0) {
-      key <- paste(size, collapse = "-")
-      sizes[[key]] <<- list(size = size, p = p + if (is.null(sizes[[key]])) 0 else sizes[[key]]$p)
-    } else {
-      for (a in which(open > 0)) {
-        top_up(replace(size, a, size[a] + 1), replace(open, a, 0), left - 1, p * open[a] / sum(open))
-      }
-    }
-  }
-  top_up(whole, extra, n - sum(whole), 1)
-  Z <- lapply(sizes, function(s) arrange(s$size))
+  left <- n - sum(whole)
+  extra <- n * prs - whole
+  extra[extra < 1e-8] <- 0
+  if (left > 0) extra <- extra * left / sum(extra)
+  sets <- extra_arms(extra, left)
+  Z <- apply(sets$member, 2, function(set) arrange(whole + set), simplify = FALSE)
   list(
     Z = do.call(cbind, unname(Z)),
-    prob = unlist(Map(function(s, z) rep(s$p / ncol(z), ncol(z)), sizes, Z), use.names = FALSE)
+    prob = unlist(Map(function(p, z) rep(p / ncol(z), ncol(z)), sets$prob, Z), use.names = FALSE)
   )
+}
+
+# Every set of `left` arms, one per column, and the probability of each under
+# the maximum entropy draw that holds arm i with probability extra[i]. Raking
+# all the sets to those probabilities reaches it without solving for weights,
+# as the package and randomizr do.
+extra_arms <- function(extra, left) {
+  member <- combn(length(extra), left, function(set) seq_along(extra) %in% set)
+  member <- member[, colSums(member[extra == 0, , drop = FALSE]) == 0, drop = FALSE]
+  prob <- rep(1 / ncol(member), ncol(member))
+  for (iter in 1:5000) {
+    if (max(abs(member %*% prob - extra)) < 1e-12) break
+    for (i in which(extra > 0 & extra < 1)) {
+      held <- sum(prob[member[i, ]])
+      prob <- prob * ifelse(member[i, ], extra[i] / held, (1 - extra[i]) / (1 - held))
+    }
+  }
+  stopifnot(max(abs(member %*% prob - extra)) < 1e-12)
+  list(member = member, prob = prob)
 }
 
 ht_fit <- function(design, conditions = 0:1) {

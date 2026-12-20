@@ -129,6 +129,13 @@ expect_ht_design <- function(design, label, conditions = c("T1", "T2")) {
     prob <- Reduce(function(a, b) as.vector(outer(a, b)), lapply(by_block, `[[`, "prob"))
     drawn <- replicate(200, paste(randomizr::conduct_ra(design), collapse = " "))
     expect_true(all(drawn %in% apply(Z, 2, paste, collapse = " ")), label = paste(label, "draws are listed"))
+    # randomizr's own list had the wrong assignments through 2.0.1.
+    if (utils::packageVersion("randomizr") > "2.0.1") {
+      key <- function(Z) apply(Z, 2, paste, collapse = " ")
+      own <- tapply(randomizr::obtain_permutation_probabilities(design),
+                    key(randomizr::obtain_permutation_matrix(design, maximum_permutations = Inf)), sum)
+      expect_equal(c(own), c(tapply(prob, key(Z), sum)), label = paste(label, "randomizr's list"))
+    }
   }
   for (k in conditions) {
     expect_equal(as.vector((Z == k) %*% prob), unname(pm[, paste0("prob_", k)]),
@@ -189,9 +196,17 @@ test_that("horvitz_thompson(): three and four arms, whole and fractional arm siz
   arms(N = 5, num_arms = 4)
   arms(N = 6, num_arms = 4)
   arms(N = 5, prob_each = c(0.5, 0.3, 0.2))
+  # Two or more units left over, with unequal chances of one. With three arms
+  # the chances settle how often two arms both get one; with four or five they
+  # do not.
+  arms(N = 6, prob_each = c(0.45, 0.3, 0.25))
+  arms(N = 6, prob_each = c(0.4, 0.25, 0.2, 0.15))
+  arms(N = 5, prob_each = c(0.38, 0.3, 0.12, 0.1, 0.1))
   arms(blocks = rep(1:2, c(3, 4)), num_arms = 3)
   arms(blocks = rep(1:2, c(4, 5)), num_arms = 3)
+  arms(blocks = rep(1:2, c(3, 4)), prob_each = c(0.5, 0.3, 0.2))
   arms(clusters = rep(1:5, 1:5), num_arms = 3)
+  arms(clusters = rep(1:6, c(1, 2, 1, 2, 1, 2)), prob_each = c(0.45, 0.3, 0.25))
   arms(blocks = rep(1:2, c(6, 8)), clusters = rep(1:7, c(1, 2, 3, 1, 3, 3, 1)), num_arms = 3)
 })
 
