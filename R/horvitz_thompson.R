@@ -37,7 +37,10 @@
 #'       The probabilities say nothing about dependence between units, so
 #'       under any other design the bound can be too large or too small. It
 #'       is far too small when clusters were assigned: use an
-#'       `ra_declaration`.
+#'       `ra_declaration`. A standard error computed this way warns, once
+#'       per session. A unit's probabilities across the conditions given may
+#'       not exceed 1, and must equal 1 when every condition in the data is
+#'       given.
 #'     \item A two-column matrix or data frame of per-unit probabilities with
 #'       columns named by condition labels. Same variance, and same assumption
 #'       of independent assignment, as the named vector above.
@@ -232,6 +235,26 @@ horvitz_thompson <- function(formula,
     )
   }
 
+  # Probabilities name each unit's chance of each condition and nothing about
+  # whether units were assigned together, so the variance has to assume they
+  # were not. Under complete random assignment of one of two units the
+  # declaration gives the true variance of 4 and the same marginals give 2.
+  # The point estimate needs only the marginals and is not affected.
+  if (se_type == "youngs" && !inherits(cpr, "ra_declaration")) {
+    rlang::warn(
+      paste0(
+        "The standard error from `condition_prs` probabilities assumes each ",
+        "unit was assigned independently of the others. Under complete, ",
+        "blocked, or clustered assignment it can be too small. Pass ",
+        "`randomizr::declare_ra()` for the design actually used, with ",
+        "`simple = TRUE` if assignment was independent. ",
+        "This warning is shown once per session."
+      ),
+      .frequency = "once",
+      .frequency_id = "estimatr_horvitz_thompson_marginal_variance"
+    )
+  }
+
   # ---- IPW outcomes and point estimate ----
 
   Y2 <- Y[t2] / prs$pi2[t2]
@@ -349,6 +372,10 @@ ht_unit_prs <- function(cpr, condition1, condition2, n_original, conditions) {
     # include both conditions' labels, so every name has to be a condition.
     if (!is.null(names(cpr)) && all(pair %in% names(cpr)) &&
         all(names(cpr) %in% as.character(conditions))) {
+      check_condition_totals(
+        matrix(cpr, 1L),
+        all(as.character(conditions) %in% names(cpr))
+      )
       return(matrix(cpr[pair], n_original, 2L, byrow = TRUE))
     }
     # A named vector of the wrong length is a named probability vector whose
@@ -394,10 +421,45 @@ ht_unit_prs <- function(cpr, condition1, condition2, n_original, conditions) {
     cols <- match(pair, colnames(cpr))
     if (anyNA(cols))
       stop("condition1/condition2 not found in condition_prs column names.")
-    return(as.matrix(cpr)[, cols, drop = FALSE])
+    pm <- as.matrix(cpr)[, cols, drop = FALSE]
+    check_condition_totals(pm, length(conditions) == 2L)
+    return(pm)
   }
 
   stop("Unrecognised `condition_prs` format.")
+}
+
+# A unit is in exactly one condition, so its probabilities across conditions
+# sum to at most 1, and to exactly 1 when the conditions supplied are all the
+# conditions there are. c("0" = 0.8, "1" = 0.8) was accepted and returned an
+# estimate of 0.625 with a standard error of 1.71 on four units. Only the
+# conditions observed in the data are known here, so a design with an arm no
+# unit received needs a declaration. Rows with a missing probability are left
+# to the missingness check that follows.
+check_condition_totals <- function(prob_rows, covers_design) {
+  tol <- sqrt(.Machine$double.eps)
+  totals <- rowSums(prob_rows)
+  over <- which(totals > 1 + tol)
+  if (length(over)) {
+    stop(
+      "`condition_prs` gives ", length(over), " unit(s) a total probability ",
+      "of ", format(signif(totals[over[1L]], 4L)), " across conditions. A unit ",
+      "is assigned to exactly one condition, so the total cannot exceed 1.",
+      call. = FALSE
+    )
+  }
+  under <- which(totals < 1 - tol)
+  if (covers_design && length(under)) {
+    stop(
+      "`condition_prs` gives ", length(under), " unit(s) a total probability ",
+      "of ", format(signif(totals[under[1L]], 4L)), " across every condition ",
+      "in the data. The probabilities of all conditions must sum to 1. If the ",
+      "design has a condition that no unit was assigned to, pass an ",
+      "`ra_declaration` instead.",
+      call. = FALSE
+    )
+  }
+  invisible()
 }
 
 ht_prs_declaration <- function(decl, pi1, pi2, row_idx,

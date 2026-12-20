@@ -42,7 +42,10 @@ assigned independently of the others (Bernoulli randomization).
 The probabilities say nothing about dependence between units, so
 under any other design the bound can be too large or too small. It
 is far too small when clusters were assigned: use an
-\code{ra_declaration}.
+\code{ra_declaration}. A standard error computed this way warns, once
+per session. A unit's probabilities across the conditions given may
+not exceed 1, and must equal 1 when every condition in the data is
+given.
 \item A two-column matrix or data frame of per-unit probabilities with
 columns named by condition labels. Same variance, and same assumption
 of independent assignment, as the named vector above.

@@ -18,7 +18,8 @@ iv_robust(
   first_stage = FALSE,
   return_vcov = TRUE,
   try_cholesky = FALSE,
-  df_type = NULL
+  df_type = NULL,
+  unidentified = c("stop", "drop")
 )
 }
 \arguments{
@@ -119,6 +120,20 @@ units is large for a reason that does not affect the fit:
 \code{kappa(sweep(X, 2, sqrt(colSums(X^2)), "/"), exact = TRUE)}.}
 
 \item{df_type}{(optional) The degrees of freedom (see \code{\link[=lm_robust]{lm_robust()}})}
+
+\item{unidentified}{(optional) What to do when the instruments do not
+identify every endogenous regressor: too few excluded instruments, or an
+instrument with no first-stage relationship to the regressor once the
+exogenous regressors are held fixed. \code{"stop"} (default) refuses the model.
+\code{"drop"} fits the model without the regressors that are not identified,
+returns their coefficients as \code{NA}, names them in the fit's
+\code{unidentified} element and in \code{summary()}, and so restricts their effect
+on the outcome to zero. Which regressor goes is then a choice: among
+endogenous regressors the later ones in the formula are dropped, so
+\code{y ~ x + v | z} and \code{y ~ v + x | z} report different coefficients under
+different restrictions. Write the restricted model's formula instead
+where you can. Regressors that are collinear in the design matrix itself
+are dropped as in \code{\link[=lm_robust]{lm_robust()}} under either setting.}
 }
 \value{
 An object of class \code{"iv_robust"}, a list holding the estimate table in \code{coefficients}, \code{std.error}, \code{df}, \code{statistic},

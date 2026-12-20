@@ -247,7 +247,8 @@ flat_iv_data <- function(n = 80) {
 }
 
 test_that("an underidentified regressor is NA and the rest of the fit stands", {
-  # Until 2.0.1 each of these was an error. 1.0.6 was worse than either: it
+  # 2.0.0 refused each of these, 2.0.1 dropped the regressor by default, and
+  # since 2.1.0.9000 the drop needs `unidentified = "drop"`. 1.0.6 was worse than either: it
   # warned, let lm_solver's pivot choose, and the pivot took the intercept, so
   # the endogenous regressor came back carrying the intercept's value under its
   # own name. That is the number a reader takes for the LATE, so which column
@@ -255,10 +256,10 @@ test_that("an underidentified regressor is NA and the rest of the fit stands", {
   #
   # Too few instruments by count. `hp` keeps a just-identified estimate and
   # `cyl` goes, as stats::lm() drops the later column.
-  expect_warning(
-    full <- iv_robust(mpg ~ hp + cyl | am, data = mtcars),
-    "not identified by the instruments: cyl"
+  expect_no_warning(
+    full <- iv_robust(mpg ~ hp + cyl | am, data = mtcars, unidentified = "drop")
   )
+  expect_identical(full$unidentified, "cyl")
   expect_reduces_to(full, iv_robust(mpg ~ hp | am, data = mtcars), "too few instruments")
 
   # Enough instruments by count, but one is a copy of the exogenous regressor,
@@ -268,11 +269,10 @@ test_that("an underidentified regressor is NA and the rest of the fit stands", {
   # chosen.
   for (cs in list(list(se_type = "HC2", clusters = NULL),
                   list(se_type = "CR2", clusters = d$cl))) {
-    expect_warning(
-      full <- iv_robust(y ~ en + x1 | x1 + dup, data = d,
-                        clusters = cs$clusters, se_type = cs$se_type),
-      "not identified by the instruments: en"
-    )
+    full <- iv_robust(y ~ en + x1 | x1 + dup, data = d,
+                      clusters = cs$clusters, se_type = cs$se_type,
+                      unidentified = "drop")
+    expect_identical(full$unidentified, "en")
     reduced <- lm_robust(y ~ x1, data = d, clusters = cs$clusters,
                          se_type = cs$se_type)
     expect_reduces_to(full, reduced, paste("copied instrument", cs$se_type))
@@ -280,22 +280,21 @@ test_that("an underidentified regressor is NA and the rest of the fit stands", {
 
   # A first stage that is flat rather than short of instruments by count.
   b <- flat_iv_data()
-  expect_warning(full <- iv_robust(Y ~ X | Z, data = b), "not identified by the instruments: X")
+  full <- iv_robust(Y ~ X | Z, data = b, unidentified = "drop")
   expect_reduces_to(full, lm_robust(Y ~ 1, data = b), "flat first stage")
 
-  expect_warning(full <- iv_robust(Y ~ X + W | Z + W, data = b), "not identified by the instruments: X")
+  full <- iv_robust(Y ~ X + W | Z + W, data = b, unidentified = "drop")
   expect_reduces_to(full, lm_robust(Y ~ W, data = b), "flat first stage, exogenous W")
 })
 
 test_that("ivreg agrees where it drops the unidentified regressor", {
   skip_if_not_installed("ivreg")
-  expect_warning(full <- iv_robust(mpg ~ hp + cyl | am, data = mtcars),
-                 "not identified by the instruments: cyl")
+  full <- iv_robust(mpg ~ hp + cyl | am, data = mtcars, unidentified = "drop")
   ref <- suppressWarnings(ivreg::ivreg(mpg ~ hp + cyl | am, data = mtcars))
   expect_equal(coef(full), coef(ref), tolerance = DEG_TOL)
 
   b <- flat_iv_data()
-  expect_warning(full <- iv_robust(Y ~ X + W | Z + W, data = b), "not identified by the instruments: X")
+  full <- iv_robust(Y ~ X + W | Z + W, data = b, unidentified = "drop")
   expect_equal(coef(full), coef(ivreg::ivreg(Y ~ X + W | Z + W, data = b)),
                tolerance = DEG_TOL)
 
@@ -308,8 +307,7 @@ test_that("ivreg agrees where it drops the unidentified regressor", {
                  "instrumental variables are collinear")
   expect_true(is.na(coef(ref)[["x1"]]))
   expect_false(is.na(coef(ref)[["en"]]))
-  expect_warning(full <- iv_robust(y ~ en + x1 | x1 + dup, data = d),
-                 "not identified by the instruments: en")
+  full <- iv_robust(y ~ en + x1 | x1 + dup, data = d, unidentified = "drop")
   expect_true(is.na(coef(full)[["en"]]))
   expect_equal(coef(full)[["x1"]], coef(lm_robust(y ~ x1, data = d))[["x1"]],
                tolerance = DEG_TOL)

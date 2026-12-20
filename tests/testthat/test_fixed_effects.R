@@ -673,7 +673,8 @@ test_that("an instrument the fixed effects absorb identifies nothing (#434)", {
   d$y <- rnorm(n) + 0.2 * d$e
 
   m <- suppressMessages(suppressWarnings(
-    iv_robust(y ~ e | zb, data = d, fixed_effects = ~ a + b, clusters = g, se_type = "CR2")
+    iv_robust(y ~ e | zb, data = d, fixed_effects = ~ a + b, clusters = g, se_type = "CR2",
+              unidentified = "drop")
   ))
   expect_true(is.na(coef(m)[["e"]]))
 

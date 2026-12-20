@@ -6,7 +6,7 @@
 
 With one unit or cluster in an arm, no two of that arm are ever observed together, and the variance bound left out the terms that pairing would have estimated. The bound could then fall below the true variance: for matched pairs with outcomes that average zero it was three quarters of it, however many pairs there were. The terms are now bounded by Young's inequality, as they already were for a `permutation_matrix` declaration, and the two ways of declaring the same design give the same standard error. Complete, blocked, clustered, and multi-arm designs are all affected, and only where an arm expects at most one unit or cluster.
 
-The documentation said that the variance from a named vector or matrix of probabilities is valid for any design. It assumes that units were assigned independently, and it can be far too small when clusters were. Pass an `ra_declaration`.
+The documentation said that the variance from a named vector or matrix of probabilities is valid for any design. It assumes that units were assigned independently, and it can be far too small when clusters were. Pass an `ra_declaration`. A standard error computed from probabilities rather than a declaration now warns, once per session, that it assumes independent assignment: with one of two units treated and outcomes 1 and -1, the declaration gives the true variance of 4 and the same marginal probabilities give 2. `se_type = "none"` and point estimates are unaffected.
 
 ### `horvitz_thompson()` standard errors are corrected when units do not divide evenly among three or more arms
 
@@ -14,11 +14,11 @@ When the units, or the clusters, of a design or of one of its blocks do not divi
 
 ### Designs and contrasts that are now refused
 
-`horvitz_thompson()` refuses a design in which some unit has probability 0 of either condition, since the average effect over all units is then not identified. `difference_in_means()` refuses a standard error for a clustered design without blocks when one condition has a single cluster, as it already did with blocks; `se_type = "none"` returns the estimate. Both functions refuse the same label for `condition1` and `condition2`.
+`horvitz_thompson()` refuses a design in which some unit has probability 0 of either condition, since the average effect over all units is then not identified. `difference_in_means()` refuses a standard error for a clustered design without blocks when one condition has a single cluster, as it already did with blocks; `se_type = "none"` returns the estimate. Both functions refuse the same label for `condition1` and `condition2`. `horvitz_thompson()` refuses probabilities that cannot belong to one unit: `c("0" = 0.8, "1" = 0.8)` returned an estimate of 0.625 with a standard error of 1.71 on four units. A unit's probabilities across the conditions supplied, as a named vector or a matrix, may not exceed 1, and must equal 1 when the conditions supplied are every condition in the data. Two arms of a larger design may still be given alone.
 
-### An underidentified `iv_robust()` model warns that it is underidentified
+### An underidentified `iv_robust()` model is refused unless asked for
 
-A regressor the instruments do not identify still comes back as `NA` beside the fit without it. The notice was a message calling the regressor collinear with the others, which it need not be. It is now a warning that names the regressor, says it is not identified, and says the other estimates assume it has no effect on the outcome.
+A regressor the instruments do not identify came back as `NA` beside the fit without it, with a message calling it collinear with the others, which it need not be. That fit restricts the dropped regressor's effect to zero, and with several endogenous regressors which one is dropped depends on the order of the formula: with one instrument for `x` and `v`, `y ~ x + v | z` reported `x` with `v` restricted to zero and `y ~ v + x | z` reported `v` with `x` restricted to zero, and a table exported from either fit carried no trace of the restriction. `iv_robust()` now stops, naming the regressors, as `fixest::feols()` does. The new argument `unidentified = "drop"` returns the 2.0.1 fit, stores the dropped regressors in the fit's `unidentified` element, and prints them in `summary()`. Regressors that are collinear in the design itself are dropped as before. This reverses the default chosen in 2.0.1, which matched `lm_robust()` and `AER::ivreg()`.
 
 ### A treatment given to one cluster gets a warning
 

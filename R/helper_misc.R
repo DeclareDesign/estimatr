@@ -127,7 +127,7 @@ lm_return <- function(return_list, model_data, formula,
   dropped <- if (is.matrix(coefs))
     rownames(coefs)[apply(na_coefs, 1, any)]
     else names(coefs)[na_coefs]
-  # iv_robust() has already warned about these, and they are not collinear.
+  # iv_robust() reports these itself, and they are not collinear.
   dropped <- setdiff(dropped, unidentified)
   if (length(dropped)) {
     msg <- paste0(

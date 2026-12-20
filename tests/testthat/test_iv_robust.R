@@ -272,11 +272,9 @@ test_that("the over-identification test counts the restrictions the fit can test
   ff$x <- rep(c(rep(1, 10), rep(0, 40)), 3)
   ff$y <- rnorm(150)
   for (ty in c("classical", "HC2")) {
-    expect_warning(
-      ov <- suppressMessages(iv_robust(y ~ x | a + b, data = ff, se_type = ty,
-                                       diagnostics = TRUE)),
-      "an endogenous regressor is not identified", label = ty
-    )
+    ov <- suppressMessages(iv_robust(y ~ x | a + b, data = ff, se_type = ty,
+                                       diagnostics = TRUE,
+                                       unidentified = "drop"))
     expect_true(all(is.na(ov$diagnostic_overid_test)), label = ty)
   }
 
@@ -288,11 +286,9 @@ test_that("the over-identification test counts the restrictions the fit can test
   gg$x2 <- gg$z1 + rnorm(n)
   gg$y <- gg$x1 + 0.3 * gg$z3 + rnorm(n)
   for (ty in c("classical", "HC2")) {
-    expect_warning(
-      ov <- suppressMessages(iv_robust(y ~ x1 + x2 | z1, data = gg, se_type = ty,
-                                       diagnostics = TRUE)),
-      "an endogenous regressor is not identified", label = ty
-    )
+    ov <- suppressMessages(iv_robust(y ~ x1 + x2 | z1, data = gg, se_type = ty,
+                                       diagnostics = TRUE,
+                                       unidentified = "drop"))
     expect_true(all(is.na(ov$diagnostic_overid_test)), label = ty)
     # Wu-Hausman had compared against residuals for the dropped regressor
     # too, so it did not test the fit that is reported, y ~ x1 | z1.

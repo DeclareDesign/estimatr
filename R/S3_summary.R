@@ -96,6 +96,7 @@ summary_lm_model <- function(object) {
   return_list <- object[out_values]
 
   return_list[["coefficients"]] <- summarize_tidy(object)
+  return_list[["unidentified"]] <- object[["unidentified"]]
   return_list[["nobs"]] <- nobs(object)
   # summary.lm()'s name for it; sigma() cannot be used here because the
   # multi-outcome loop subsets res_var but not the residuals
