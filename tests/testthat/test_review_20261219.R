@@ -228,3 +228,21 @@ test_that("confint() labels a one-sided interval by its own tail", {
   expect_equal(labels("greater"), c("5 %", "100 %"))
   expect_equal(labels("less", level = 0.9), c("0 %", "90 %"))
 })
+
+# ---- no regressor left ----
+
+test_that("a fit with every regressor dropped returns NA under every se_type", {
+  # An integer division by zero ended the R process on x86 and not on arm64.
+  dd <- data.frame(y = rnorm(40), zero = 0, g = rep(1:10, each = 4), w = runif(40))
+  dd$absorbed <- dd$g^2
+  fit <- function(...) suppressWarnings(suppressMessages(lm_robust(...)))
+  for (st in c("classical", "HC0", "HC1", "HC2", "HC3")) {
+    expect_true(all(is.na(coef(fit(y ~ zero - 1, data = dd, se_type = st)))), label = st)
+    expect_true(all(is.na(coef(fit(y ~ zero - 1, data = dd, weights = w, se_type = st)))), label = st)
+    expect_true(all(is.na(coef(fit(y ~ absorbed, data = dd, fixed_effects = ~ g, se_type = st)))), label = st)
+  }
+  for (st in c("CR0", "stata", "CR2", "CR3")) {
+    expect_true(all(is.na(coef(fit(y ~ zero - 1, data = dd, clusters = g, se_type = st)))), label = st)
+    expect_true(all(is.na(coef(fit(y ~ absorbed, data = dd, fixed_effects = ~ g, clusters = g, se_type = st)))), label = st)
+  }
+})

@@ -22,6 +22,10 @@ Both used the residual degrees of freedom whatever the standard errors, so on a 
 
 ## Fixes
 
+### A fit with every regressor dropped no longer ends the R session
+
+When no regressor survived, as in `lm_robust(y ~ x, fixed_effects = ~ g)` with `x` constant within `g` or `lm_robust(y ~ x - 1)` with `x` all zero, the variance code divided an integer by zero. On Windows and Linux that ended the R process; on Apple silicon it went unnoticed. The fit now returns `NA` coefficients everywhere.
+
 ### Smaller fixes
 
 * `iv_robust()` returns `NA` for a regressor exactly orthogonal to its instruments. Rounding error in the first stage could pass as a first stage and give a coefficient of 1e17.
