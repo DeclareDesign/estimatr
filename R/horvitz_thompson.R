@@ -528,29 +528,47 @@ ht_block_info <- function(decl, has_clusters, c1_col, c2_col) {
 
 # Probability that conditions `a` and `b` each receive one of the units left
 # over when the arm sizes `prs * n` are not whole numbers. randomizr gives every
-# arm floor(prs * n) units and draws the arms that get one more without
-# replacement, with probability proportional to the fractional parts.
+# arm floor(prs * n) units and gives one more to a set of arms drawn so that each
+# arm is in it with probability equal to its fractional part. With unequal parts,
+# a set's probability is proportional to the product of its arms' weights
+# (conditional Poisson sampling). Through 2.0.1 randomizr drew those arms in
+# sequence instead, which misses `prs` itself when the parts are unequal.
 ht_both_extra <- function(prs, n, a, b) {
   extra <- prs * n - floor(prs * n + 1e-8)
   extra[extra < 1e-8] <- 0
   left <- round(sum(extra))
   if (left < 2 || extra[a] == 0 || extra[b] == 0) return(0)
-  open <- extra[extra > 0]
+  is_open <- extra > 0
+  open <- extra[is_open]
   if (max(open) - min(open) < 1e-8) {
     k <- length(open)
     return(left * (left - 1) / (k * (k - 1)))
   }
-  # `wanted` are the arms of the pair still to be drawn.
-  both <- function(open, left, wanted) {
-    if (length(wanted) == 0L) return(1)
-    if (left < length(wanted)) return(0)
-    sum(vapply(names(open), function(arm) {
-      open[[arm]] / sum(open) *
-        both(open[names(open) != arm], left - 1, setdiff(wanted, arm))
-    }, numeric(1)))
+  w <- ht_extra_weights(open * left / sum(open), left)
+  pair <- cumsum(is_open)[c(a, b)]
+  prod(w[pair]) * ht_sum_products(w[-pair], left - 2) / ht_sum_products(w, left)
+}
+
+# Sum over all sets of `k` elements of `w` of the product of the set.
+ht_sum_products <- function(w, k) {
+  total <- c(1, numeric(k))
+  for (x in w) total <- total + x * c(0, total[-(k + 1)])
+  total[k + 1]
+}
+
+# Weights under which a set of `left` arms, drawn with probability proportional
+# to the product of its weights, holds each arm with probability `target`. The
+# square root keeps the update from overshooting, which with two arms cycles
+# forever.
+ht_extra_weights <- function(target, left) {
+  w <- target / (1 - target)
+  for (iter in 1:1000) {
+    others <- vapply(seq_along(w), function(i) ht_sum_products(w[-i], left - 1), numeric(1))
+    p <- w * others / ht_sum_products(w, left)
+    if (max(abs(p - target)) < 1e-12) return(w)
+    w <- w * sqrt(target / (1 - target) * (1 - p) / p)
   }
-  names(extra) <- seq_along(extra)
-  both(extra[extra > 0], left, as.character(c(a, b)))
+  stop("Could not compute the joint assignment probabilities of this design.", call. = FALSE)
 }
 
 # Joint assignment probabilities of two distinct units under complete

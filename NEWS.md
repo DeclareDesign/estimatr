@@ -10,7 +10,7 @@ The documentation said that the variance from a named vector or matrix of probab
 
 ### `horvitz_thompson()` standard errors are corrected when units do not divide evenly among three or more arms
 
-When the units, or the clusters, of a design or of one of its blocks do not divide evenly among three or more arms, `randomizr` varies the arm sizes from draw to draw. The variance used the average size as if it were fixed, which made standard errors too small when outcomes are far from zero: with three equal arms, coverage of a nominal 95% interval was 66% in a simulation with 15 blocks of 4 and 78% with blocks of 10, and in small designs the standard error was often `NA`. The variance now averages over the sizes the design can produce. Two-arm designs, and designs that divide evenly, are unaffected.
+When the units, or the clusters, of a design or of one of its blocks do not divide evenly among three or more arms, `randomizr` varies the arm sizes from draw to draw. The variance used the average size as if it were fixed, which made standard errors too small when outcomes are far from zero: with three equal arms, coverage of a nominal 95% interval was 66% in a simulation with 15 blocks of 4 and 78% with blocks of 10, and in small designs the standard error was often `NA`. The variance now averages over the sizes the design can produce. When two or more units are left over and the arms' chances of one differ, the sizes are those `randomizr` draws in versions after 2.0.1; through 2.0.1 its draw did not meet the stated probabilities in those designs. Two-arm designs, and designs that divide evenly, are unaffected.
 
 ### Designs and contrasts that are now refused
 
