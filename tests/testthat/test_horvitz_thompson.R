@@ -628,3 +628,58 @@ test_that("#414: a one-sided alternative takes one tail of the normal", {
                unname(c(two_sided$coefficients - qnorm(0.9) * two_sided$std.error, Inf)))
   expect_equal(colnames(summary(less)$coefficients)[4], "Pr(<z)")
 })
+
+test_that("an arm the design leaves empty contributes zero, so the estimator is unbiased", {
+  skip_if_not_installed("randomizr", "2.0.1.9000")
+  y <- c(1, 1, 1, 2, 2, 5)
+  designs <- list(
+    randomizr::declare_ra(N = 5, conditions = LETTERS[1:4],
+                          prob_each = c(.13, .14, .35, .38)),
+    randomizr::declare_ra(N = 5, conditions = c("A", "B"), prob = .3, simple = TRUE),
+    randomizr::declare_ra(blocks = c(1, 1, 1, 2, 2, 2), conditions = LETTERS[1:4],
+                          prob_each = c(.13, .14, .35, .38)),
+    randomizr::declare_ra(clusters = c(1, 1, 2, 3, 4, 5), conditions = LETTERS[1:4],
+                          prob_each = c(.13, .14, .35, .38))
+  )
+  for (d in designs) {
+    m <- randomizr::obtain_permutation_matrix(d)
+    w <- randomizr::obtain_permutation_probabilities(d)
+    expect_true(any(colSums(m == "A") == 0))
+    dat <- data.frame(y0 = y[seq_len(nrow(m))])
+    b <- apply(m, 2, function(z) {
+      dat$z <- z
+      dat$y <- dat$y0 + 3 * (z == "B")
+      unname(coef(horvitz_thompson(y ~ z, dat, condition_prs = d, condition1 = "A",
+                                   condition2 = "B", se_type = "none")))
+    })
+    expect_equal(sum(w * b), 3, tolerance = 1e-10)
+  }
+})
+
+test_that("an empty arm leaves the standard error unavailable, with a warning", {
+  skip_if_not_installed("randomizr")
+  d <- randomizr::declare_ra(N = 4, prob = .5, simple = TRUE)
+  dat <- data.frame(y = 1:4, z = 1)
+  expect_warning(
+    fit <- horvitz_thompson(y ~ z, dat, condition_prs = d, condition1 = 0, condition2 = 1),
+    "standard error is NA"
+  )
+  expect_equal(unname(coef(fit)), 5)
+  expect_true(all(is.na(c(fit$std.error, fit$p.value, fit$conf.low, fit$conf.high))))
+})
+
+test_that("an arm empty for a reason other than the design is refused", {
+  skip_if_not_installed("randomizr")
+  d <- randomizr::declare_ra(N = 6, conditions = c("A", "B"))
+  ht <- function(dat, prs = d) {
+    horvitz_thompson(y ~ z, dat, condition_prs = prs, condition1 = "A",
+                     condition2 = "B", se_type = "none")
+  }
+  expect_error(ht(data.frame(y = 1:6, z = rep(c("a", "b"), 3))),
+               "\\(a, b\\) not found in ra_declaration conditions: A, B")
+  expect_error(ht(data.frame(y = 1:6, z = rep(c("A", "b"), 3))),
+               "\\(b\\) not found in ra_declaration conditions: A, B")
+  expect_error(ht(data.frame(y = c(1:3, NA, NA, NA), z = rep(c("A", "B"), each = 3))),
+               "No units observed")
+  expect_error(ht(data.frame(y = 1:6, z = "A"), c(A = .5, B = .5)), "No units observed")
+})

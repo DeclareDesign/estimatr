@@ -13,6 +13,13 @@
 #'   arm sizes. `data` must hold one row per unit of the design, in the
 #'   design's order, including units assigned to arms outside the contrast.
 #'
+#'   Some designs can leave a condition with no units. Given an
+#'   `ra_declaration` and both condition labels, an empty condition contributes
+#'   zero to the point estimate, as the Horvitz-Thompson estimator requires to
+#'   be unbiased over all of the design's assignments. The standard error is
+#'   then `NA`, with a warning. A condition is not treated as empty by design
+#'   when rows were dropped for missing values; that remains an error.
+#'
 #' @param formula (required) A formula `Y ~ Z`, with one outcome and one
 #'   right-hand-side variable, the treatment. Covariates are refused: the
 #'   estimator does not adjust for them.
@@ -174,6 +181,14 @@ horvitz_thompson <- function(formula,
 
   # ---- resolve conditions ----
 
+  declared <- if (inherits(cpr, "ra_declaration")) ht_declared_conditions(cpr)
+  undeclared <- if (!is.null(declared)) setdiff(as.character(unique(Z)), as.character(declared))
+  if (length(undeclared) > 0L)
+    stop("Treatment values (", paste(undeclared, collapse = ", "),
+         ") not found in ra_declaration conditions: ",
+         paste(declared, collapse = ", "), ".", call. = FALSE)
+
+  labels_supplied <- !is.null(condition1) && !is.null(condition2)
   conds <- if (is.factor(Z)) levels(Z) else sort(unique(Z))
   if (is.null(condition1)) condition1 <- conds[1L]
   if (is.null(condition2)) condition2 <- conds[2L]
@@ -183,7 +198,11 @@ horvitz_thompson <- function(formula,
   in12 <- Z == condition1 | Z == condition2
   Y <- Y[in12]; Z <- Z[in12]
   t2 <- which(Z == condition2); t1 <- which(Z == condition1)
-  if (length(t2) == 0L || length(t1) == 0L)
+  # An arm the design left empty contributes zero: refusing those assignments
+  # averages the estimator over the others, where it is biased. An arm that lost
+  # its units to missing values is not one the design left empty.
+  empty_arm <- length(t2) == 0L || length(t1) == 0L
+  if (empty_arm && (is.null(declared) || !labels_supplied || length(na_dropped) > 0L))
     stop("No units observed in one of the two conditions.")
 
   # Row indices in the original data for the in-study (condition1/2) units
@@ -264,7 +283,11 @@ horvitz_thompson <- function(formula,
   # ---- variance ----
 
   std.error <- NA_real_
-  if (se_type == "youngs") {
+  if (se_type == "youngs" && empty_arm) {
+    warning("No units were assigned to one of the two conditions, which ",
+            "contributes zero to the estimate. The standard error is NA.",
+            call. = FALSE)
+  } else if (se_type == "youngs") {
     var_est <- ht_youngs(Y2, Y1, N, prs, t2, t1)
     if (isTRUE(var_est >= 0)) {
       std.error <- sqrt(var_est)
@@ -316,6 +339,12 @@ horvitz_thompson <- function(formula,
 
 # ---- probability resolver ----
 
+# ra_custom may have empty conditions; fall back to prob_mat column names
+ht_declared_conditions <- function(declaration) {
+  if (length(declaration$conditions) > 0L) return(declaration$conditions)
+  sub("^prob_", "", colnames(declaration$probabilities_matrix))
+}
+
 # Returns list(pi1, pi2, design, ...) where pi1/pi2 are per-unit vectors
 # for the in-study (condition1 or condition2) units, and design carries
 # whatever is needed for variance computation.
@@ -329,10 +358,7 @@ ht_prs <- function(cpr, condition1, condition2, row_idx, n_original, conditions,
 
   if (inherits(cpr, "ra_declaration")) {
     pm     <- cpr$probabilities_matrix  # N_total × n_conditions
-    cnames <- cpr$conditions
-    # ra_custom may have empty conditions; fall back to prob_mat column names
-    if (length(cnames) == 0L)
-      cnames <- sub("^prob_", "", colnames(pm))
+    cnames <- ht_declared_conditions(cpr)
     c1_col <- match(as.character(condition1), cnames)
     c2_col <- match(as.character(condition2), cnames)
     if (is.na(c1_col) || is.na(c2_col))

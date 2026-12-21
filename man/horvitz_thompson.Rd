@@ -91,6 +91,13 @@ divides by N, not by the number of units landing in the two conditions,
 and the variance uses the joint assignment probabilities implied by the
 arm sizes. \code{data} must hold one row per unit of the design, in the
 design's order, including units assigned to arms outside the contrast.
+
+Some designs can leave a condition with no units. Given an
+\code{ra_declaration} and both condition labels, an empty condition contributes
+zero to the point estimate, as the Horvitz-Thompson estimator requires to
+be unbiased over all of the design's assignments. The standard error is
+then \code{NA}, with a warning. A condition is not treated as empty by design
+when rows were dropped for missing values; that remains an error.
 }
 \examples{
 set.seed(40)
