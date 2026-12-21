@@ -13,6 +13,13 @@
 #'   arm sizes. `data` must hold one row per unit of the design, in the
 #'   design's order, including units assigned to arms outside the contrast.
 #'
+#'   Some designs can leave a condition with no units. Given an
+#'   `ra_declaration`, an empty condition contributes zero to the point
+#'   estimate, as the Horvitz-Thompson estimator requires to be unbiased over
+#'   all of the design's assignments. The standard error is then `NA`, with a
+#'   warning. An empty condition is an error if the design always assigns units
+#'   to it, or if rows were dropped for missing values.
+#'
 #' @param formula (required) A formula `Y ~ Z`, with one outcome and one
 #'   right-hand-side variable, the treatment. Covariates are refused: the
 #'   estimator does not adjust for them.
@@ -46,9 +53,10 @@
 #'       of independent assignment, as the named vector above.
 #'   }
 #' @param condition1 (optional) Label of the control condition (first sorted condition
-#'   by default).
+#'   by default). With an `ra_declaration` the default comes from the declared
+#'   conditions, and both labels are required if it has more than two.
 #' @param condition2 (optional) Label of the treatment condition (second sorted
-#'   condition by default).
+#'   condition by default, as for `condition1`).
 #' @param se_type (optional) `"youngs"` (default) or `"none"`.
 #' @param ci (optional) Logical; whether to compute p-values and confidence intervals.
 #' @param alpha (optional) Significance level, 0.05 by default.
@@ -174,7 +182,22 @@ horvitz_thompson <- function(formula,
 
   # ---- resolve conditions ----
 
+  declared <- if (inherits(cpr, "ra_declaration")) ht_declared_conditions(cpr)
+  undeclared <- if (!is.null(declared)) setdiff(as.character(unique(Z)), as.character(declared))
+  if (length(undeclared) > 0L)
+    stop("Treatment values (", paste(undeclared, collapse = ", "),
+         ") not found in ra_declaration conditions: ",
+         paste(declared, collapse = ", "), ".", call. = FALSE)
+
+  # Taken from the arms observed, the default contrast changed with the
+  # assignment whenever an arm could be empty.
+  if (length(declared) > 2L && (is.null(condition1) || is.null(condition2)))
+    stop("The declaration has ", length(declared), " conditions (",
+         paste(declared, collapse = ", "), "). Name the two to compare with ",
+         "`condition1` and `condition2`.", call. = FALSE)
   conds <- if (is.factor(Z)) levels(Z) else sort(unique(Z))
+  if (!is.null(declared))
+    conds <- if (all(declared %in% conds)) conds[conds %in% declared] else sort(declared)
   if (is.null(condition1)) condition1 <- conds[1L]
   if (is.null(condition2)) condition2 <- conds[2L]
   if (identical(as.character(condition1), as.character(condition2)))
@@ -183,8 +206,19 @@ horvitz_thompson <- function(formula,
   in12 <- Z == condition1 | Z == condition2
   Y <- Y[in12]; Z <- Z[in12]
   t2 <- which(Z == condition2); t1 <- which(Z == condition1)
-  if (length(t2) == 0L || length(t1) == 0L)
+  # An arm the design left empty contributes zero: refusing those assignments
+  # averages the estimator over the others, where it is biased. An arm that lost
+  # its units to missing values is not one the design left empty.
+  empty_arm <- length(t2) == 0L || length(t1) == 0L
+  if (empty_arm && (is.null(declared) || length(na_dropped) > 0L))
     stop("No units observed in one of the two conditions.")
+  if (empty_arm) {
+    empty <- c(condition1, condition2)[c(length(t1), length(t2)) == 0L]
+    if (!ht_can_be_empty(cpr, match(as.character(empty), as.character(declared))))
+      stop("No units observed in condition ", paste(empty, collapse = " or "),
+           ", but the declared design always assigns some there. Check that the ",
+           "declaration belongs to these data.", call. = FALSE)
+  }
 
   # Row indices in the original data for the in-study (condition1/2) units
   row_idx <- surv_idx[in12]
@@ -264,7 +298,11 @@ horvitz_thompson <- function(formula,
   # ---- variance ----
 
   std.error <- NA_real_
-  if (se_type == "youngs") {
+  if (se_type == "youngs" && empty_arm) {
+    warning("No units were assigned to one of the two conditions, which ",
+            "contributes zero to the estimate. The standard error is NA.",
+            call. = FALSE)
+  } else if (se_type == "youngs") {
     var_est <- ht_youngs(Y2, Y1, N, prs, t2, t1)
     if (isTRUE(var_est >= 0)) {
       std.error <- sqrt(var_est)
@@ -316,6 +354,12 @@ horvitz_thompson <- function(formula,
 
 # ---- probability resolver ----
 
+# ra_custom may have empty conditions; fall back to prob_mat column names
+ht_declared_conditions <- function(declaration) {
+  if (length(declaration$conditions) > 0L) return(declaration$conditions)
+  sub("^prob_", "", colnames(declaration$probabilities_matrix))
+}
+
 # Returns list(pi1, pi2, design, ...) where pi1/pi2 are per-unit vectors
 # for the in-study (condition1 or condition2) units, and design carries
 # whatever is needed for variance computation.
@@ -329,10 +373,7 @@ ht_prs <- function(cpr, condition1, condition2, row_idx, n_original, conditions,
 
   if (inherits(cpr, "ra_declaration")) {
     pm     <- cpr$probabilities_matrix  # N_total × n_conditions
-    cnames <- cpr$conditions
-    # ra_custom may have empty conditions; fall back to prob_mat column names
-    if (length(cnames) == 0L)
-      cnames <- sub("^prob_", "", colnames(pm))
+    cnames <- ht_declared_conditions(cpr)
     c1_col <- match(as.character(condition1), cnames)
     c2_col <- match(as.character(condition2), cnames)
     if (is.na(c1_col) || is.na(c2_col))
@@ -460,6 +501,41 @@ check_condition_totals <- function(prob_rows, covers_design) {
     )
   }
   invisible()
+}
+
+# Whether some assignment of the design leaves every condition in `empty` (column
+# positions) without a unit.
+ht_can_be_empty <- function(decl, empty) {
+  if (inherits(decl, "ra_custom")) {
+    labels <- as.character(ht_declared_conditions(decl))[empty]
+    in_empty <- matrix(as.character(decl$permutation_matrix) %in% labels,
+                       nrow = nrow(decl$permutation_matrix))
+    return(any(colSums(in_empty) == 0))
+  }
+
+  pm <- unname(decl$probabilities_matrix)
+  assigned <- if (is.null(decl$clusters)) rep(TRUE, nrow(pm)) else !duplicated(decl$clusters)
+  pm <- pm[assigned, , drop = FALSE]
+
+  # Independent assignment, or a balancing formula without the intercept that
+  # holds the counts: only a unit certain to be there rules it out.
+  counts_vary <- isTRUE(decl$simple) ||
+    (!is.null(decl$formula) && attr(stats::terms(decl$formula), "intercept") == 0)
+  if (counts_vary)
+    return(all(rowSums(pm[, empty, drop = FALSE]) < 1 - 1e-8))
+
+  # Otherwise each arm's count, in each block, is its expected count rounded
+  # down or up, so the arms left over need room for every unit.
+  room_elsewhere <- function(group) {
+    expected <- rowsum(pm, group)
+    all(floor(expected[, empty] + 1e-8) == 0) &&
+      all(rowSums(ceiling(expected[, -empty, drop = FALSE] - 1e-8)) >= tabulate(group))
+  }
+  block <- if (is.null(decl$blocks)) rep(1L, nrow(pm)) else
+    as.integer(droplevels(as.factor(decl$blocks[assigned])))
+  # Two-arm balanced assignment also holds the count over all blocks together.
+  room_elsewhere(block) &&
+    (!inherits(decl, "ra_balanced") || ncol(pm) > 2L || room_elsewhere(rep(1L, nrow(pm))))
 }
 
 ht_prs_declaration <- function(decl, pi1, pi2, row_idx,
