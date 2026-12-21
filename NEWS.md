@@ -2,6 +2,10 @@
 
 ## Behaviour changes
 
+### `horvitz_thompson()` standard errors are corrected for balanced declarations
+
+A declaration made with `ra_type = "balanced"` was treated as complete randomization of units with the first unit's probability, whatever its blocks, clusters, and probabilities. With equal-probability clusters, a nominal 95% interval covered 68% of the time in a simulation, and with blocks that differ in probability the standard error was almost always `NA`. The variance now uses the blocks and clusters, including the dependence between blocks with units left over. When probabilities differ between units of a block there is no formula, and the standard error is `NA` with a warning that says how to estimate it from draws of the design. Estimates are unchanged.
+
 ### `horvitz_thompson()` standard errors are larger when an arm has one unit or cluster
 
 With one unit or cluster in an arm, no two of that arm are ever observed together, and the variance bound left out the terms that pairing would have estimated. The bound could then fall below the true variance: for matched pairs with outcomes that average zero it was three quarters of it, however many pairs there were. The terms are now bounded by Young's inequality, as they already were for a `permutation_matrix` declaration, and the two ways of declaring the same design give the same standard error. Complete, blocked, clustered, and multi-arm designs are all affected, and only where an arm expects at most one unit or cluster.
