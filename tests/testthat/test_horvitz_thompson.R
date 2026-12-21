@@ -783,6 +783,14 @@ test_that("an empty arm is accepted exactly when the design can produce one", {
   expect_no_error(ht(c("A", "C", "C", "D", "D"), complete))
 })
 
+test_that("simple assignment preserves rare empty arms", {
+  skip_if_not_installed("randomizr")
+  d <- randomizr::declare_ra(N = 2, simple = TRUE, prob_unit = c(1 - 1e-9, .5))
+  fit <- horvitz_thompson(y ~ z, data.frame(y = 1:2, z = c(0, 0)),
+                          condition_prs = d, se_type = "none")
+  expect_equal(unname(coef(fit)), -(1 / (1 - (1 - 1e-9)) + 4) / 2)
+})
+
 test_that("a balanced declaration uses its blocks and clusters in the variance", {
   skip_if_not_installed("randomizr", "2.0.1")
   balanced <- function(...) randomizr::declare_ra(..., ra_type = "balanced")

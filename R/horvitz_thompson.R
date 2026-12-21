@@ -519,7 +519,9 @@ ht_can_be_empty <- function(decl, empty) {
 
   # Independent assignment, or a balancing formula without the intercept that
   # holds the counts: only a unit certain to be there rules it out.
-  counts_vary <- isTRUE(decl$simple) ||
+  if (isTRUE(decl$simple))
+    return(all(rowSums(pm[, -empty, drop = FALSE]) > 0))
+  counts_vary <-
     (!is.null(decl$formula) && attr(stats::terms(decl$formula), "intercept") == 0)
   if (counts_vary)
     return(all(rowSums(pm[, empty, drop = FALSE]) < 1 - 1e-8))
