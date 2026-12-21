@@ -683,3 +683,29 @@ test_that("an arm empty for a reason other than the design is refused", {
                "No units observed")
   expect_error(ht(data.frame(y = 1:6, z = "A"), c(A = .5, B = .5)), "No units observed")
 })
+
+test_that("the default contrast comes from the declaration, not the arms observed", {
+  skip_if_not_installed("randomizr")
+  d3 <- randomizr::declare_ra(N = 6, conditions = c("A", "B", "C"))
+  dat <- data.frame(y = 1:6, z = rep(c("A", "B", "C"), 2))
+  expect_error(horvitz_thompson(y ~ z, dat, condition_prs = d3), "3 conditions \\(A, B, C\\)")
+  expect_error(horvitz_thompson(y ~ z, dat, condition_prs = d3, condition1 = "A"),
+               "Name the two to compare")
+
+  # Declared out of order, so the default is still the sorted one.
+  d2 <- randomizr::declare_ra(N = 4, conditions = c("B", "A"), simple = TRUE)
+  contrast <- function(z) {
+    fit <- horvitz_thompson(y ~ z, data.frame(y = 1:4, z), condition_prs = d2, se_type = "none")
+    as.character(c(fit$condition1, fit$condition2))
+  }
+  assignments <- list(c("A", "B", "A", "B"), rep("A", 4), rep("B", 4))
+  for (z in assignments) {
+    expect_identical(contrast(z), c("A", "B"))
+    expect_identical(contrast(factor(z)), c("A", "B"))
+    expect_identical(contrast(factor(z, levels = c("B", "A"))), c("B", "A"))
+  }
+
+  d01 <- randomizr::declare_ra(N = 4, prob = 0.5, simple = TRUE)
+  fit <- horvitz_thompson(y ~ z, data.frame(y = 1:4, z = 1), condition_prs = d01, se_type = "none")
+  expect_equal(unname(coef(fit)), 5)
+})

@@ -14,11 +14,11 @@
 #'   design's order, including units assigned to arms outside the contrast.
 #'
 #'   Some designs can leave a condition with no units. Given an
-#'   `ra_declaration` and both condition labels, an empty condition contributes
-#'   zero to the point estimate, as the Horvitz-Thompson estimator requires to
-#'   be unbiased over all of the design's assignments. The standard error is
-#'   then `NA`, with a warning. A condition is not treated as empty by design
-#'   when rows were dropped for missing values; that remains an error.
+#'   `ra_declaration`, an empty condition contributes zero to the point
+#'   estimate, as the Horvitz-Thompson estimator requires to be unbiased over
+#'   all of the design's assignments. The standard error is then `NA`, with a
+#'   warning. A condition is not treated as empty by design when rows were
+#'   dropped for missing values; that remains an error.
 #'
 #' @param formula (required) A formula `Y ~ Z`, with one outcome and one
 #'   right-hand-side variable, the treatment. Covariates are refused: the
@@ -53,9 +53,10 @@
 #'       of independent assignment, as the named vector above.
 #'   }
 #' @param condition1 (optional) Label of the control condition (first sorted condition
-#'   by default).
+#'   by default). With an `ra_declaration` the default comes from the declared
+#'   conditions, and both labels are required if it has more than two.
 #' @param condition2 (optional) Label of the treatment condition (second sorted
-#'   condition by default).
+#'   condition by default, as for `condition1`).
 #' @param se_type (optional) `"youngs"` (default) or `"none"`.
 #' @param ci (optional) Logical; whether to compute p-values and confidence intervals.
 #' @param alpha (optional) Significance level, 0.05 by default.
@@ -188,8 +189,15 @@ horvitz_thompson <- function(formula,
          ") not found in ra_declaration conditions: ",
          paste(declared, collapse = ", "), ".", call. = FALSE)
 
-  labels_supplied <- !is.null(condition1) && !is.null(condition2)
+  # Taken from the arms observed, the default contrast changed with the
+  # assignment whenever an arm could be empty.
+  if (length(declared) > 2L && (is.null(condition1) || is.null(condition2)))
+    stop("The declaration has ", length(declared), " conditions (",
+         paste(declared, collapse = ", "), "). Name the two to compare with ",
+         "`condition1` and `condition2`.", call. = FALSE)
   conds <- if (is.factor(Z)) levels(Z) else sort(unique(Z))
+  if (!is.null(declared))
+    conds <- if (all(declared %in% conds)) conds[conds %in% declared] else sort(declared)
   if (is.null(condition1)) condition1 <- conds[1L]
   if (is.null(condition2)) condition2 <- conds[2L]
   if (identical(as.character(condition1), as.character(condition2)))
@@ -202,7 +210,7 @@ horvitz_thompson <- function(formula,
   # averages the estimator over the others, where it is biased. An arm that lost
   # its units to missing values is not one the design left empty.
   empty_arm <- length(t2) == 0L || length(t1) == 0L
-  if (empty_arm && (is.null(declared) || !labels_supplied || length(na_dropped) > 0L))
+  if (empty_arm && (is.null(declared) || length(na_dropped) > 0L))
     stop("No units observed in one of the two conditions.")
 
   # Row indices in the original data for the in-study (condition1/2) units

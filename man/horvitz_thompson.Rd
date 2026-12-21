@@ -52,10 +52,11 @@ of independent assignment, as the named vector above.
 }}
 
 \item{condition1}{(optional) Label of the control condition (first sorted condition
-by default).}
+by default). With an \code{ra_declaration} the default comes from the declared
+conditions, and both labels are required if it has more than two.}
 
 \item{condition2}{(optional) Label of the treatment condition (second sorted
-condition by default).}
+condition by default, as for \code{condition1}).}
 
 \item{se_type}{(optional) \code{"youngs"} (default) or \code{"none"}.}
 
@@ -93,11 +94,11 @@ arm sizes. \code{data} must hold one row per unit of the design, in the
 design's order, including units assigned to arms outside the contrast.
 
 Some designs can leave a condition with no units. Given an
-\code{ra_declaration} and both condition labels, an empty condition contributes
-zero to the point estimate, as the Horvitz-Thompson estimator requires to
-be unbiased over all of the design's assignments. The standard error is
-then \code{NA}, with a warning. A condition is not treated as empty by design
-when rows were dropped for missing values; that remains an error.
+\code{ra_declaration}, an empty condition contributes zero to the point
+estimate, as the Horvitz-Thompson estimator requires to be unbiased over
+all of the design's assignments. The standard error is then \code{NA}, with a
+warning. A condition is not treated as empty by design when rows were
+dropped for missing values; that remains an error.
 }
 \examples{
 set.seed(40)

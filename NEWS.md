@@ -18,7 +18,11 @@ When the units, or the clusters, of a design or of one of its blocks do not divi
 
 ### `horvitz_thompson()` accepts assignments that leave an arm empty
 
-Simple assignment, and complete assignment of few units to many arms, can leave a condition with no units. `horvitz_thompson()` stopped on those assignments, and averaging over the rest is biased: with five units, four arms with probabilities 0.13, 0.14, 0.35, and 0.38, and no effect, it returned an estimate with probability 0.35, and those estimates averaged -0.154. Given an `ra_declaration` and both condition labels, an empty condition now contributes zero to the estimate, which is then unbiased over the design. The standard error is `NA`, with a warning. An arm that is empty after rows were dropped for missing values is still an error, and so is a treatment value that is not one of the declaration's conditions.
+Simple assignment, and complete assignment of few units to many arms, can leave a condition with no units. `horvitz_thompson()` stopped on those assignments, and averaging over the rest is biased: with five units, four arms with probabilities 0.13, 0.14, 0.35, and 0.38, and no effect, it returned an estimate with probability 0.35, and those estimates averaged -0.154. Given an `ra_declaration`, an empty condition now contributes zero to the estimate, which is then unbiased over the design. The standard error is `NA`, with a warning. An arm that is empty after rows were dropped for missing values is still an error, and so is a treatment value that is not one of the declaration's conditions.
+
+### `horvitz_thompson()` takes its default contrast from the declaration
+
+Without `condition1` and `condition2`, the contrast was between the first two conditions observed in the data, so it could change from one assignment to the next: in the design above it was B minus A, C minus A, or C minus B, with probabilities 0.35, 0.30, and 0.35. Given an `ra_declaration`, the defaults are now the declared conditions, and a declaration with more than two conditions needs both labels. **Calls that relied on the default with three or more arms now stop.** Two-arm results are unchanged.
 
 ### An underidentified `iv_robust()` model is refused unless asked for
 
