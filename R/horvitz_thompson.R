@@ -306,7 +306,7 @@ horvitz_thompson <- function(formula,
     var_est <- ht_youngs(Y2, Y1, N, prs, t2, t1)
     if (isTRUE(var_est >= 0)) {
       std.error <- sqrt(var_est)
-    } else {
+    } else if (prs$design != "unknown") {
       # A conservative bound that comes out negative is a fact about this
       # realization, not a bug, but returning NA without a word made a design
       # whose variance is never estimable look like one that merely happened
@@ -546,6 +546,9 @@ ht_prs_declaration <- function(decl, pi1, pi2, row_idx,
     return(list(pi1 = pi1, pi2 = pi2, design = "simple"))
   }
 
+  if (inherits(decl, "ra_balanced"))
+    return(ht_prs_balanced(decl, pi1, pi2, row_idx, c1_col, c2_col))
+
   if (inherits(decl, "ra_custom")) {
     perm  <- decl$permutation_matrix          # N_total × K of condition labels
     K     <- ncol(perm)
@@ -599,18 +602,65 @@ ht_prs_declaration <- function(decl, pi1, pi2, row_idx,
                 is_simple = is_simple))
   }
 
-  # A balanced declaration carrying a formula is cube-on-X: assignment is
-  # constrained so that the treated totals of the formula's columns track their
-  # targets. Joint inclusion probabilities for that design have no closed form,
-  # so the complete-randomization ones are used below. Measured against the true
-  # sampling distribution over six fixed populations, the resulting standard
-  # error ran from correct to twice too large, never below. Conservative, but the
-  # user loses the precision the design was chosen for, so say so.
-  # A balanced declaration WITHOUT a formula holds counts only, which is
-  # complete randomization in all but name, and needs no warning.
-  if (!is.null(decl$formula)) {
+  # ra_complete (plain complete randomization)
+  list(pi1 = pi1, pi2 = pi2, design = "complete",
+       N_total = N_total, pi2_b = pi2[1L], pi1_b = pi1[1L],
+       both_extra = ht_both_extra(decl$probabilities_matrix[1L, ], N_total, c1_col, c2_col))
+}
+
+# Balanced assignment. The units (or clusters) of a block that share their
+# probabilities are exchangeable, so within a block the design is complete
+# randomization. With two arms the count is also held over all blocks together,
+# which ties the units left over in one block to those left over in another.
+# With three or more arms the blocks are independent.
+ht_prs_balanced <- function(decl, pi1, pi2, row_idx, c1_col, c2_col) {
+  formula <- decl$formula
+  N <- nrow(decl$probabilities_matrix)
+  # A plain list: assigning into a declaration changes the caller's copy
+  decl <- list(
+    probabilities_matrix = decl$probabilities_matrix,
+    blocks = if (is.null(decl$blocks)) rep(1L, N) else decl$blocks,
+    clusters = decl$clusters
+  )
+  has_clusters <- !is.null(decl$clusters)
+  assigned <- if (has_clusters) !duplicated(decl$clusters) else rep(TRUE, N)
+  pm <- unname(decl$probabilities_matrix[assigned, , drop = FALSE])
+  block <- as.character(decl$blocks[assigned])
+  first <- match(names(table(decl$blocks)), block)
+  units <- as.vector(table(decl$blocks[assigned]))
+  prs <- pm[first, , drop = FALSE]
+
+  same_within_block <- all(abs(pm - prs[match(block, block[first]), ]) < 1e-8)
+  # Without an intercept in the balancing formula the counts are not held.
+  counts_held <- is.null(formula) ||
+    attr(stats::terms(formula), "intercept") == 1
+  between <- if (ncol(pm) == 2L) {
+    ht_between_blocks(prs[, c2_col], units)
+  } else {
+    arms_known <- vapply(seq_along(units), function(b) {
+      !is.null(ht_pairs_left_over(ht_left_over(prs[b, ] * units[b])))
+    }, logical(1))
+    if (all(arms_known)) list()
+  }
+
+  if (!same_within_block || !counts_held || is.null(between)) {
     warning(
-      "This declaration balances covariates (", deparse(decl$formula), "). ",
+      "The standard error is NA. The variance needs the probability that two ",
+      "units are assigned together, and this balanced design has no formula ",
+      "for it. Estimate it from draws of the design instead: use ",
+      "`condition_prs = randomizr::declare_ra(permutation_matrix = ",
+      "replicate(10000, randomizr::conduct_ra(declaration)))`.",
+      call. = FALSE
+    )
+    return(list(pi1 = pi1, pi2 = pi2, design = "unknown"))
+  }
+
+  # With a formula, assignment also tracks the formula's columns, which has no
+  # closed form. Measured against the true sampling distribution over six fixed
+  # populations, ignoring that ran from correct to twice too large, never below.
+  if (!is.null(formula)) {
+    warning(
+      "This declaration balances covariates (", deparse(formula), "). ",
       "Horvitz-Thompson variance is computed as if assignment were complete ",
       "randomization, which ignores that constraint, so the standard error is ",
       "conservative. An exact variance for the cube design is not available; ",
@@ -619,10 +669,54 @@ ht_prs_declaration <- function(decl, pi1, pi2, row_idx,
     )
   }
 
-  # ra_complete (plain complete randomization)
-  list(pi1 = pi1, pi2 = pi2, design = "complete",
-       N_total = N_total, pi2_b = pi2[1L], pi1_b = pi1[1L],
-       both_extra = ht_both_extra(decl$probabilities_matrix[1L, ], N_total, c1_col, c2_col))
+  out <- list(pi1 = pi1, pi2 = pi2,
+              design = if (has_clusters) "blocked_clustered" else "blocked",
+              blocks = decl$blocks[row_idx],
+              block_info = ht_block_info(decl, has_clusters, c1_col, c2_col),
+              between = between)
+  if (has_clusters) out$clusters <- ht_cluster_key(decl$clusters[row_idx])
+  out
+}
+
+# Fractional part of an expected count, ignoring rounding error
+ht_left_over <- function(expected) {
+  extra <- expected - floor(expected + 1e-8)
+  ifelse(extra < 1e-8, 0, extra)
+}
+
+# Probability that groups b and c both get one more than the floor of their
+# expected counts, when the total is held at the floor or ceiling of its own.
+# NULL where that does not determine it.
+ht_pairs_left_over <- function(extra) {
+  open <- extra > 0
+  k <- sum(open)
+  total <- sum(extra)
+  joint <- matrix(0, length(extra), length(extra))
+  if (total <= 1 + 1e-8) return(joint)
+  joint[open, open] <- if (total >= k - 1 - 1e-8) {
+    outer(extra[open], extra[open], `+`) - 1
+  } else if (diff(range(extra[open])) < 1e-8) {
+    ht_joint_prs(total / k, 1 - total / k, k, 0)$p22
+  } else {
+    return(NULL)
+  }
+  joint
+}
+
+# Joint assignment probabilities of units in two different blocks of a two-arm
+# balanced design. An empty list when the blocks are independent.
+ht_between_blocks <- function(pi2, units) {
+  expected <- pi2 * units
+  extra <- ht_left_over(expected)
+  if (sum(extra > 0) < 2) return(list())
+  both <- ht_pairs_left_over(extra)
+  if (is.null(both)) return(NULL)
+  # Expected product of two blocks' counts in condition2
+  counts <- outer(expected, expected) - outer(extra, extra) + both
+  pairs <- outer(units, units)
+  p22 <- counts / pairs
+  p21 <- outer(pi2, rep(1, length(pi2))) - p22
+  list(p22 = p22, p11 = 1 - outer(pi2, pi2, `+`) + p22, p21 = p21, units = units)
 }
 
 # Grouping key for the cluster-level aggregations in the variance. See the
@@ -751,23 +845,45 @@ ht_group_contrib <- function(Y2_g, Y1_g, pi2, pi1, n, both_extra) {
     (hidden(jpr$p11) + hidden(jpr$p21)) * pi1 * Q1
 }
 
+# Young's bound contribution from pairs of units in different blocks, for blocks
+# that are not independent. S and Q are each block's sums of the IPW outcomes and
+# of their squares. The terms are those of ht_group_contrib().
+ht_between_contrib <- function(S2, Q2, S1, Q1, pi2, pi1, between) {
+  term <- function(p, a, b, Sa, Sb) {
+    coefficient <- ifelse(p > 1e-12, 1 - outer(a, b) / p, 0)
+    diag(coefficient) <- 0
+    sum(coefficient * outer(Sa, Sb))
+  }
+  hidden <- function(p) {
+    never <- p <= 1e-12
+    diag(never) <- FALSE
+    drop(never %*% between$units)
+  }
+  term(between$p22, pi2, pi2, S2, S2) + term(between$p11, pi1, pi1, S1, S1) -
+    2 * term(between$p21, pi2, pi1, S2, S1) +
+    sum((hidden(between$p22) + hidden(between$p21)) * pi2 * Q2) +
+    sum((hidden(between$p11) + hidden(t(between$p21))) * pi1 * Q1)
+}
+
 # ---- Young's inequality variance ----
 
 ht_youngs <- function(Y2, Y1, N, prs, t2, t1) {
   switch(prs$design,
+    unknown          = NA_real_,
     simple           = ht_var_simple(Y2, Y1, N),
     complete         = ht_var_complete(Y2, Y1, N,
                                        prs$N_total, prs$pi2_b, prs$pi1_b,
                                        prs$both_extra),
     blocked          = ht_var_blocked(Y2, Y1, N, t2, t1,
-                                      prs$blocks, prs$block_info),
+                                      prs$blocks, prs$block_info,
+                                      prs$between),
     clustered        = ht_var_clustered(Y2, Y1, N, t2, t1,
                                         prs$clusters, prs$K,
                                         prs$pi2_k, prs$pi1_k, prs$is_simple,
                                         prs$both_extra),
     blocked_clustered = ht_var_blocked_clustered(Y2, Y1, N, t2, t1,
                                                   prs$blocks, prs$clusters,
-                                                  prs$block_info),
+                                                  prs$block_info, prs$between),
     custom           = ht_var_custom(Y2, Y1, N, prs$joint_mat,
                                      prs$pi2[t2], prs$pi1[t1], t2, t1,
                                      prs$n)
@@ -785,15 +901,18 @@ ht_var_complete <- function(Y2, Y1, N, n_units, pi2, pi1, both_extra) {
 }
 
 # Blocked complete randomization: sum within-block contributions.
-ht_var_blocked <- function(Y2, Y1, N, t2, t1, blocks, block_info) {
+ht_var_blocked <- function(Y2, Y1, N, t2, t1, blocks, block_info, between = NULL) {
   b_t2 <- blocks[t2]; b_t1 <- blocks[t1]
   varN2 <- 0
+  sums <- matrix(0, length(block_info), 4, dimnames = list(names(block_info), NULL))
   for (b in names(block_info)) {
     bi <- block_info[[b]]
     Y2_b <- Y2[b_t2 == b]; Y1_b <- Y1[b_t1 == b]
     if (length(Y2_b) == 0L && length(Y1_b) == 0L) next
     varN2 <- varN2 + ht_group_contrib(Y2_b, Y1_b, bi$pi2_b, bi$pi1_b, bi$N_b, bi$both_extra)
+    sums[b, ] <- c(sum(Y2_b), sum(Y2_b^2), sum(Y1_b), sum(Y1_b^2))
   }
+  if (length(between)) varN2 <- varN2 + ht_between_sums(sums, block_info, between)
   varN2 / N^2
 }
 
@@ -812,10 +931,12 @@ ht_var_clustered <- function(Y2, Y1, N, t2, t1, clusters, K, pi2_k, pi1_k, is_si
 # Blocked + clustered: aggregate to cluster level within each block,
 # sum block contributions.
 ht_var_blocked_clustered <- function(Y2, Y1, N, t2, t1,
-                                      blocks, clusters, block_info) {
+                                      blocks, clusters, block_info,
+                                      between = NULL) {
   b_t2 <- blocks[t2];   cl_t2 <- clusters[t2]
   b_t1 <- blocks[t1];   cl_t1 <- clusters[t1]
   varN2 <- 0
+  sums <- matrix(0, length(block_info), 4, dimnames = list(names(block_info), NULL))
   for (b in names(block_info)) {
     bi <- block_info[[b]]
     Y2_b <- Y2[b_t2 == b]; cl_t2_b <- cl_t2[b_t2 == b]
@@ -824,8 +945,19 @@ ht_var_blocked_clustered <- function(Y2, Y1, N, t2, t1,
     Y2_cl <- if (length(Y2_b)) as.numeric(tapply(Y2_b, cl_t2_b, sum)) else numeric(0)
     Y1_cl <- if (length(Y1_b)) as.numeric(tapply(Y1_b, cl_t1_b, sum)) else numeric(0)
     varN2 <- varN2 + ht_group_contrib(Y2_cl, Y1_cl, bi$pi2_b, bi$pi1_b, bi$K_b, bi$both_extra)
+    sums[b, ] <- c(sum(Y2_cl), sum(Y2_cl^2), sum(Y1_cl), sum(Y1_cl^2))
   }
+  if (length(between)) varN2 <- varN2 + ht_between_sums(sums, block_info, between)
   varN2 / N^2
+}
+
+ht_between_sums <- function(sums, block_info, between) {
+  ht_between_contrib(
+    sums[, 1], sums[, 2], sums[, 3], sums[, 4],
+    vapply(block_info, `[[`, numeric(1), "pi2_b"),
+    vapply(block_info, `[[`, numeric(1), "pi1_b"),
+    between
+  )
 }
 
 # Custom design: use the joint probability submatrix (from tcrossprod).

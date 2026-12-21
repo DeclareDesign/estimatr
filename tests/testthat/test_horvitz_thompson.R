@@ -329,7 +329,7 @@ test_that("a covariate-balanced declaration warns that HT ignores the constraint
   set.seed(451)
   N <- 40L
   x <- rnorm(N)
-  p <- runif(N, 0.3, 0.7)
+  p <- rep(0.5, N)
 
   # Cube-on-X: the design constrains the treated total of x. HT has no joint
   # inclusion probabilities for it and falls back to complete randomization.
@@ -341,7 +341,7 @@ test_that("a covariate-balanced declaration warns that HT ignores the constraint
     "balances covariates"
   )
 
-  # Counts only, no formula: complete randomization in all but name, no warning.
+  # Counts only, no formula, one probability: complete randomization, no warning.
   d_flat <- randomizr::declare_ra(prob_unit = p, ra_type = "balanced")
   Z2 <- randomizr::conduct_ra(d_flat)
   expect_silent(
@@ -781,4 +781,60 @@ test_that("an empty arm is accepted exactly when the design can produce one", {
   expect_error(ht(rep("A", 6), fixed), "condition B, but the declared design always assigns")
   expect_error(ht(c("C", "C", "C", "D", "D"), complete), "condition A or B, but the declared design")
   expect_no_error(ht(c("A", "C", "C", "D", "D"), complete))
+})
+
+test_that("a balanced declaration uses its blocks and clusters in the variance", {
+  skip_if_not_installed("randomizr", "2.0.1")
+  balanced <- function(...) randomizr::declare_ra(..., ra_type = "balanced")
+  set.seed(343)
+  b <- rep(1:3, each = 8)
+  g <- rep(1:12, each = 2)
+  p <- rep(c(0.25, 0.5, 0.75), each = 8)
+  fit <- function(d, z, y) {
+    horvitz_thompson(y ~ z, data.frame(y, z), condition_prs = d)$std.error
+  }
+  y <- rnorm(24, 3)
+  pairs <- list(
+    list(balanced(blocks = b, prob_unit = p),
+         randomizr::declare_ra(blocks = b, block_prob = c(0.25, 0.5, 0.75))),
+    list(balanced(clusters = g, prob_unit = rep(0.5, 24)),
+         randomizr::declare_ra(clusters = g, prob = 0.5)),
+    list(balanced(clusters = g, blocks = b, prob_unit = rep(0.5, 24)),
+         randomizr::declare_ra(clusters = g, blocks = b, prob = 0.5))
+  )
+  for (d in pairs) {
+    z <- randomizr::conduct_ra(d[[2]])
+    expect_equal(fit(d[[1]], z, y), fit(d[[2]], z, y))
+  }
+})
+
+test_that("blocks with units left over use the joint probabilities of the draws", {
+  skip_if_not_installed("randomizr", "2.0.1")
+  set.seed(343)
+  for (sizes in list(c(3, 3, 3, 3), c(3, 4, 5), c(5, 7))) {
+    b <- rep(seq_along(sizes), sizes)
+    d <- randomizr::declare_ra(blocks = b, prob_unit = rep(0.5, 12), ra_type = "balanced")
+    between <- ht_prs_declaration(d, rep(0.5, 12), rep(0.5, 12), 1:12, 1, 2, 0, 1)$between
+    Z <- replicate(20000, randomizr::conduct_ra(d))
+    seen <- tcrossprod(Z) / 20000
+    apart <- outer(b, b, `!=`)
+    expect_lt(max(abs(seen - between$p22[b, b])[apart]), 0.02)
+    expect_lt(abs(mean(seen[apart]) - mean(between$p22[b, b][apart])), 0.004)
+  }
+})
+
+test_that("a balanced design with no known joint probabilities gives NA and says why", {
+  skip_if_not_installed("randomizr", "2.0.1")
+  set.seed(343)
+  p <- seq(0.2, 0.8, length.out = 20)
+  d <- randomizr::declare_ra(prob_unit = p, ra_type = "balanced")
+  dat <- data.frame(Z = randomizr::conduct_ra(d), Y = rnorm(20))
+  expect_warning(
+    fit <- horvitz_thompson(Y ~ Z, dat, condition_prs = d), "no formula"
+  )
+  expect_true(is.na(fit$std.error))
+  expect_equal(
+    unname(fit$coefficients),
+    with(dat, sum(Z * Y / p) - sum((1 - Z) * Y / (1 - p))) / 20
+  )
 })
