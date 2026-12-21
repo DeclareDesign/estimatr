@@ -709,3 +709,76 @@ test_that("the default contrast comes from the declaration, not the arms observe
   fit <- horvitz_thompson(y ~ z, data.frame(y = 1:4, z = 1), condition_prs = d01, se_type = "none")
   expect_equal(unname(coef(fit)), 5)
 })
+
+test_that("an empty arm is accepted exactly when the design can produce one", {
+  skip_if_not_installed("randomizr", "2.0.1.9000")
+  abcd <- LETTERS[1:4]
+  uneven <- c(.13, .14, .35, .38)
+  complete <- randomizr::declare_ra(N = 5, conditions = abcd, prob_each = uneven)
+  enumerated <- list(
+    complete,
+    randomizr::declare_ra(N = 1, prob = .3),
+    randomizr::declare_ra(N = 2, prob = .3),
+    randomizr::declare_ra(N = 2, prob = .95),
+    randomizr::declare_ra(N = 6, prob = .5),
+    randomizr::declare_ra(N = 6, m_each = c(0, 2, 4), conditions = abcd[1:3]),
+    randomizr::declare_ra(N = 3, num_arms = 4),
+    randomizr::declare_ra(N = 2, num_arms = 4),
+    randomizr::declare_ra(N = 5, prob = .2),
+    randomizr::declare_ra(N = 3, prob = .4, simple = TRUE),
+    randomizr::declare_ra(N = 3, conditions = abcd[1:3], simple = TRUE),
+    randomizr::declare_ra(blocks = c(1, 1, 1, 2, 2, 2), conditions = abcd, prob_each = uneven),
+    randomizr::declare_ra(blocks = c(1, 1, 2, 2, 2, 2), prob = .3),
+    randomizr::declare_ra(blocks = c(1, 1, 2, 2), prob = .3),
+    randomizr::declare_ra(clusters = c(1, 1, 1, 2, 2, 3), conditions = abcd, prob_each = uneven),
+    randomizr::declare_ra(clusters = c(1, 1, 1, 2, 2, 2), prob = .5),
+    randomizr::declare_ra(blocks = c(1, 1, 1, 1, 2, 2), clusters = c(1, 1, 2, 2, 3, 4), prob = .3),
+    randomizr::declare_ra(permutation_matrix = cbind(c("A", "A", "C"), c("A", "B", "C")))
+  )
+  verdicts <- c()
+  for (d in enumerated) {
+    conditions <- as.character(ht_declared_conditions(d))
+    m <- as.matrix(randomizr::obtain_permutation_matrix(d))
+    sets <- c(as.list(seq_along(conditions)),
+              if (length(conditions) > 2) combn(length(conditions), 2, simplify = FALSE))
+    for (empty in sets) {
+      possible <- any(colSums(matrix(m %in% conditions[empty], nrow(m))) == 0)
+      expect_identical(ht_can_be_empty(d, empty), possible)
+      verdicts <- c(verdicts, possible)
+    }
+  }
+  expect_true(any(verdicts) && !all(verdicts))
+
+  # Balanced assignment has no enumeration, and randomizr's lists assignments
+  # that simple designs with a certain unit or with clusters do not have, or
+  # omits ones they do. Compare these with draws.
+  x <- c(1, 4, 2, 8, 5, 7)
+  p <- c(.1, .1, .2, .1, .2, .2)
+  sampled <- list(
+    randomizr::declare_ra(N = 3, prob_unit = c(.4, 1, .5), simple = TRUE),
+    randomizr::declare_ra(N = 3, prob_unit = c(.4, .9, .5), simple = TRUE),
+    randomizr::declare_ra(clusters = c(1, 1, 2, 2), prob = .5, simple = TRUE),
+    randomizr::declare_ra(prob_unit = p, ra_type = "balanced"),
+    randomizr::declare_ra(prob_unit = 2 * p, ra_type = "balanced"),
+    randomizr::declare_ra(prob_unit = 2 * p, blocks = c(1, 1, 1, 2, 2, 2), ra_type = "balanced"),
+    randomizr::declare_ra(prob_unit = p, blocks = c(1, 1, 1, 2, 2, 2), ra_type = "balanced"),
+    randomizr::declare_ra(prob_unit = 2 * p, formula = ~ x, ra_type = "balanced")
+  )
+  set.seed(343)
+  drawn <- vapply(sampled, function(d) any(replicate(2000, sum(randomizr::conduct_ra(d)) == 0)),
+                  logical(1))
+  expect_identical(vapply(sampled, ht_can_be_empty, logical(1), empty = 2L), drawn)
+  # Without the intercept nothing holds the count, so an empty arm is allowed.
+  expect_true(ht_can_be_empty(
+    randomizr::declare_ra(prob_unit = p, formula = ~ 0 + x, ra_type = "balanced"), 2L
+  ))
+
+  ht <- function(z, d) {
+    horvitz_thompson(y ~ z, data.frame(y = seq_along(z), z), condition_prs = d,
+                     condition1 = "A", condition2 = "B", se_type = "none")
+  }
+  fixed <- randomizr::declare_ra(N = 6, conditions = c("A", "B"))
+  expect_error(ht(rep("A", 6), fixed), "condition B, but the declared design always assigns")
+  expect_error(ht(c("C", "C", "C", "D", "D"), complete), "condition A or B, but the declared design")
+  expect_no_error(ht(c("A", "C", "C", "D", "D"), complete))
+})

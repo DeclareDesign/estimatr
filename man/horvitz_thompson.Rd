@@ -97,8 +97,8 @@ Some designs can leave a condition with no units. Given an
 \code{ra_declaration}, an empty condition contributes zero to the point
 estimate, as the Horvitz-Thompson estimator requires to be unbiased over
 all of the design's assignments. The standard error is then \code{NA}, with a
-warning. A condition is not treated as empty by design when rows were
-dropped for missing values; that remains an error.
+warning. An empty condition is an error if the design always assigns units
+to it, or if rows were dropped for missing values.
 }
 \examples{
 set.seed(40)

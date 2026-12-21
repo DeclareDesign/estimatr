@@ -17,8 +17,8 @@
 #'   `ra_declaration`, an empty condition contributes zero to the point
 #'   estimate, as the Horvitz-Thompson estimator requires to be unbiased over
 #'   all of the design's assignments. The standard error is then `NA`, with a
-#'   warning. A condition is not treated as empty by design when rows were
-#'   dropped for missing values; that remains an error.
+#'   warning. An empty condition is an error if the design always assigns units
+#'   to it, or if rows were dropped for missing values.
 #'
 #' @param formula (required) A formula `Y ~ Z`, with one outcome and one
 #'   right-hand-side variable, the treatment. Covariates are refused: the
@@ -212,6 +212,13 @@ horvitz_thompson <- function(formula,
   empty_arm <- length(t2) == 0L || length(t1) == 0L
   if (empty_arm && (is.null(declared) || length(na_dropped) > 0L))
     stop("No units observed in one of the two conditions.")
+  if (empty_arm) {
+    empty <- c(condition1, condition2)[c(length(t1), length(t2)) == 0L]
+    if (!ht_can_be_empty(cpr, match(as.character(empty), as.character(declared))))
+      stop("No units observed in condition ", paste(empty, collapse = " or "),
+           ", but the declared design always assigns some there. Check that the ",
+           "declaration belongs to these data.", call. = FALSE)
+  }
 
   # Row indices in the original data for the in-study (condition1/2) units
   row_idx <- surv_idx[in12]
@@ -494,6 +501,41 @@ check_condition_totals <- function(prob_rows, covers_design) {
     )
   }
   invisible()
+}
+
+# Whether some assignment of the design leaves every condition in `empty` (column
+# positions) without a unit.
+ht_can_be_empty <- function(decl, empty) {
+  if (inherits(decl, "ra_custom")) {
+    labels <- as.character(ht_declared_conditions(decl))[empty]
+    in_empty <- matrix(as.character(decl$permutation_matrix) %in% labels,
+                       nrow = nrow(decl$permutation_matrix))
+    return(any(colSums(in_empty) == 0))
+  }
+
+  pm <- unname(decl$probabilities_matrix)
+  assigned <- if (is.null(decl$clusters)) rep(TRUE, nrow(pm)) else !duplicated(decl$clusters)
+  pm <- pm[assigned, , drop = FALSE]
+
+  # Independent assignment, or a balancing formula without the intercept that
+  # holds the counts: only a unit certain to be there rules it out.
+  counts_vary <- isTRUE(decl$simple) ||
+    (!is.null(decl$formula) && attr(stats::terms(decl$formula), "intercept") == 0)
+  if (counts_vary)
+    return(all(rowSums(pm[, empty, drop = FALSE]) < 1 - 1e-8))
+
+  # Otherwise each arm's count, in each block, is its expected count rounded
+  # down or up, so the arms left over need room for every unit.
+  room_elsewhere <- function(group) {
+    expected <- rowsum(pm, group)
+    all(floor(expected[, empty] + 1e-8) == 0) &&
+      all(rowSums(ceiling(expected[, -empty, drop = FALSE] - 1e-8)) >= tabulate(group))
+  }
+  block <- if (is.null(decl$blocks)) rep(1L, nrow(pm)) else
+    as.integer(droplevels(as.factor(decl$blocks[assigned])))
+  # Two-arm balanced assignment also holds the count over all blocks together.
+  room_elsewhere(block) &&
+    (!inherits(decl, "ra_balanced") || ncol(pm) > 2L || room_elsewhere(rep(1L, nrow(pm))))
 }
 
 ht_prs_declaration <- function(decl, pi1, pi2, row_idx,
