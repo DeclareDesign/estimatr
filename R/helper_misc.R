@@ -317,24 +317,16 @@ lm_return <- function(return_list, model_data, formula,
   return(return_list)
 }
 
+# The variable, with the condition appended unless the contrast is 1 minus 0.
+treatment_term <- function(formula, condition1, condition2) {
+  term <- labels(terms(formula))
+  if (condition2 == 1 && condition1 == 0) term else paste0(term, condition2)
+}
+
 dim_like_return <- function(return_list, alpha, formula, conditions) {
   return_list[["alpha"]] <- alpha
 
-  treat_condition <- conditions[[2]]
-
-  add_label <- !(conditions[[2]] == 1 && conditions[[1]] == 0)
-
-  fterms <- terms(formula)
-  coef_name <- labels(fterms)
-
-  if (add_label) {
-    return_list[["term"]] <- paste0(
-      coef_name,
-      conditions[[2]]
-    )
-  } else {
-    return_list[["term"]] <- coef_name
-  }
+  return_list[["term"]] <- treatment_term(formula, conditions[[1]], conditions[[2]])
 
   return_list[["outcome"]] <- deparse(formula[[2]], nlines = 5)
 

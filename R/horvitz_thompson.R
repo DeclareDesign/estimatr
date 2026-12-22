@@ -324,7 +324,7 @@ horvitz_thompson <- function(formula,
 
   # ---- return ----
 
-  term <- as.character(condition2)
+  term <- treatment_term(m_formula, condition1, condition2)
   vcov_mat <- matrix(std.error^2, 1L, 1L, dimnames = list(term, term))
   tested <- test_and_ci(estimate, std.error, df = Inf, alpha = alpha,
                         alternative = alternative)
