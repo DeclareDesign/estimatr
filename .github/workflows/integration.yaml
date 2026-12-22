@@ -1,0 +1,17 @@
+# Test this package's seams with the main branches of the packages that read its
+# output. See https://github.com/DeclareDesign/integration_tests.
+on:
+  pull_request:
+    branches: [main]
+
+name: integration.yaml
+
+permissions: read-all
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    uses: DeclareDesign/integration_tests/.github/workflows/integration.yaml@main
