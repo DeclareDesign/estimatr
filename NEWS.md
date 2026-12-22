@@ -28,6 +28,10 @@ Simple assignment, and complete assignment of few units to many arms, can leave 
 
 Without `condition1` and `condition2`, the contrast was between the first two conditions observed in the data, so it could change from one assignment to the next: in the design above it was B minus A, C minus A, or C minus B, with probabilities 0.35, 0.30, and 0.35. Given an `ra_declaration`, the defaults are now the declared conditions, and a declaration with more than two conditions needs both labels. **Calls that relied on the default with three or more arms now stop.** Two-arm results are unchanged.
 
+### `horvitz_thompson()` names its coefficient for the treatment variable again
+
+Since 2.0.0 the coefficient was named for the condition alone: `horvitz_thompson(y ~ z)` returned the term `1`, and a treatment `arm` with values `ctl` and `trt` returned `trt`. The names are again `z` and `armtrt`, as in 1.x and as `difference_in_means()` has them. **Code written for 2.x that selects the term `"1"` must now select `"z"`.** Estimates are unchanged.
+
 ### An underidentified `iv_robust()` model is refused unless asked for
 
 A regressor the instruments do not identify came back as `NA` beside the fit without it, with a message calling it collinear with the others, which it need not be. That fit restricts the dropped regressor's effect to zero, and with several endogenous regressors which one is dropped depends on the order of the formula: with one instrument for `x` and `v`, `y ~ x + v | z` reported `x` with `v` restricted to zero and `y ~ v + x | z` reported `v` with `x` restricted to zero, and a table exported from either fit carried no trace of the restriction. `iv_robust()` now stops, naming the regressors, as `fixest::feols()` does. The new argument `unidentified = "drop"` returns the 2.0.1 fit, stores the dropped regressors in the fit's `unidentified` element, and prints them in `summary()`. Regressors that are collinear in the design itself are dropped as before. This reverses the default chosen in 2.0.1, which matched `lm_robust()` and `AER::ivreg()`.

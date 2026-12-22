@@ -846,3 +846,27 @@ test_that("a balanced design with no known joint probabilities gives NA and says
     with(dat, sum(Z * Y / p) - sum((1 - Z) * Y / (1 - p))) / 20
   )
 })
+
+test_that("the term is named as difference_in_means() names it", {
+  set.seed(343)
+  d <- data.frame(y = rnorm(12), z = rep(0:1, 6))
+  d$chr <- ifelse(d$z == 1, "trt", "ctl")
+  d$fct <- factor(d$chr, levels = c("trt", "ctl"))
+  d$lgl <- d$z == 1
+  d$one_two <- d$z + 1
+  expected <- c(z = "z", chr = "chrtrt", fct = "fctctl", lgl = "lgl", one_two = "one_two2")
+  for (v in names(expected)) {
+    f <- reformulate(v, "y")
+    conditions <- if (is.factor(d[[v]])) levels(d[[v]]) else sort(unique(d[[v]]))
+    fit <- horvitz_thompson(f, data = d, condition_prs = setNames(c(0.5, 0.5), conditions))
+    expect_equal(fit$term, expected[[v]])
+    expect_equal(fit$term, difference_in_means(f, data = d)$term)
+    expect_equal(names(coef(fit)), fit$term)
+    expect_equal(dimnames(vcov(fit)), list(fit$term, fit$term))
+    expect_equal(tidy(fit)$term, fit$term)
+  }
+
+  reversed <- horvitz_thompson(y ~ z, data = d, condition_prs = c("0" = 0.5, "1" = 0.5),
+                               condition1 = 1, condition2 = 0)
+  expect_equal(reversed$term, "z0")
+})
