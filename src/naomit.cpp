@@ -4,6 +4,13 @@
 #include <RcppEigen.h>
 using namespace Rcpp;
 
+// Let .Call() reach these routines only through the objects NAMESPACE makes for
+// them, not by name
+// [[Rcpp::init]]
+void force_symbols(DllInfo *dll) {
+  R_forceSymbols(dll, TRUE);
+}
+
 
 template <int RTYPE>
 Vector<RTYPE> generic_logical_subset_impl( Vector<RTYPE> xin, LogicalVector w){
