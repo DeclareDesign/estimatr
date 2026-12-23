@@ -711,14 +711,18 @@ ht_between_blocks <- function(pi2, units) {
   expected <- pi2 * units
   extra <- ht_left_over(expected)
   if (sum(extra > 0) < 2) return(list())
-  both <- ht_pairs_left_over(extra)
-  if (is.null(both)) return(NULL)
-  # Expected product of two blocks' counts in condition2
-  counts <- outer(expected, expected) - outer(extra, extra) + both
-  pairs <- outer(units, units)
-  p22 <- counts / pairs
+  if (is.null(ht_pairs_left_over(extra))) return(NULL)
+  # Expected product of two blocks' counts in one condition, per pair of units.
+  # Each condition has its own, since 1 - pi_b - pi_c + p22 leaves rounding
+  # error where p11 is zero.
+  both_in <- function(expected) {
+    extra <- ht_left_over(expected)
+    counts <- outer(expected, expected) - outer(extra, extra) + ht_pairs_left_over(extra)
+    counts / outer(units, units)
+  }
+  p22 <- both_in(expected)
   p21 <- outer(pi2, rep(1, length(pi2))) - p22
-  list(p22 = p22, p11 = 1 - outer(pi2, pi2, `+`) + p22, p21 = p21, units = units)
+  list(p22 = p22, p11 = both_in(units - expected), p21 = p21, units = units)
 }
 
 # Grouping key for the cluster-level aggregations in the variance. See the
@@ -815,8 +819,10 @@ ht_joint_prs <- function(pi2, pi1, n, both_extra) {
   if (n < 2) return(list(p22 = 0, p11 = 0, p21 = 0))
   m2 <- floor(pi2 * n + 1e-8)
   m1 <- floor(pi1 * n + 1e-8)
-  r2 <- max(pi2 * n - m2, 0)
-  r1 <- max(pi1 * n - m1, 0)
+  # Rounding error in r would give a pair that is never seen a probability
+  # above zero
+  r2 <- ht_left_over(pi2 * n)
+  r1 <- ht_left_over(pi1 * n)
   pairs <- n * (n - 1)
   list(
     p22 = (m2 * (m2 - 1) + 2 * m2 * r2) / pairs,
@@ -837,8 +843,8 @@ ht_group_contrib <- function(Y2_g, Y1_g, pi2, pi1, n, both_extra) {
   # A pair it can never show is not identified: Young's inequality bounds it, as
   # in ht_var_custom(), by y_i^2 once per partner, estimated by
   # Z_i y_i^2 / pi_i, which is pi_i * Y_i^2.
-  coefficient <- function(a, b, p) if (p > 1e-12) 1 - a * b / p else 0
-  hidden <- function(p) if (p > 1e-12) 0 else n - 1
+  coefficient <- function(a, b, p) if (p > 0) 1 - a * b / p else 0
+  hidden <- function(p) if (p > 0) 0 else n - 1
   Q2 + Q1 +
     coefficient(pi2, pi2, jpr$p22) * (S2^2 - Q2) +
     coefficient(pi1, pi1, jpr$p11) * (S1^2 - Q1) -
@@ -852,12 +858,12 @@ ht_group_contrib <- function(Y2_g, Y1_g, pi2, pi1, n, both_extra) {
 # of their squares. The terms are those of ht_group_contrib().
 ht_between_contrib <- function(S2, Q2, S1, Q1, pi2, pi1, between) {
   term <- function(p, a, b, Sa, Sb) {
-    coefficient <- ifelse(p > 1e-12, 1 - outer(a, b) / p, 0)
+    coefficient <- ifelse(p > 0, 1 - outer(a, b) / p, 0)
     diag(coefficient) <- 0
     sum(coefficient * outer(Sa, Sb))
   }
   hidden <- function(p) {
-    never <- p <= 1e-12
+    never <- p == 0
     diag(never) <- FALSE
     drop(never %*% between$units)
   }

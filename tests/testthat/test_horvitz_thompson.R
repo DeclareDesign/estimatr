@@ -831,6 +831,48 @@ test_that("blocks with units left over use the joint probabilities of the draws"
   }
 })
 
+test_that("a rare pair of treated units is not taken for one that never occurs", {
+  skip_if_not_installed("randomizr")
+  # One unit is treated, or two with probability 1e-7
+  n <- 1000
+  extra <- 1e-7
+  p <- (1 + extra) / n
+  dat <- data.frame(z = rep(1:0, c(1, n - 1)), y = 5 + sin(1:n))
+  fit <- horvitz_thompson(y ~ z, dat, condition_prs = randomizr::declare_ra(N = n, prob = p))
+
+  # Chances that two given units are both control, and that one is treated and
+  # the other is not
+  one_treated <- c(n - 2, 1) / n
+  two_treated <- c((n - 2) * (n - 3), 2 * (n - 2)) / (n * (n - 1))
+  joint <- (1 - extra) * one_treated + extra * two_treated
+  treated <- dat$y[1] / p
+  control <- dat$y[-1] / (1 - p)
+  by_hand <- treated^2 + sum(control^2) +
+    (1 - (1 - p)^2 / joint[1]) * (sum(control)^2 - sum(control^2)) -
+    2 * (1 - p * (1 - p) / joint[2]) * treated * sum(control)
+  expect_equal(unname(fit$std.error)^2, by_hand / n^2, tolerance = 1e-6)
+
+  # The same for units of two blocks: only their own squares and the pair's
+  # coefficient, with nothing added for a pair never seen
+  between <- list(p22 = matrix(1e-13, 2, 2), p11 = matrix(1, 2, 2), p21 = matrix(1, 2, 2),
+                  units = c(1, 1))
+  expect_equal(
+    ht_between_contrib(c(2, 3), c(4, 9), c(0, 0), c(0, 0), c(1e-6, 1e-6), c(1, 1), between),
+    2 * (1 - 1e-12 / 1e-13) * 2 * 3
+  )
+})
+
+test_that("a pair that never occurs has a joint probability of exactly zero", {
+  for (n in 2:500) {
+    one <- 1 - (n - 1) / n
+    expect_identical(ht_joint_prs(one, 1 - one, n, 0)$p22, 0)
+    expect_identical(ht_joint_prs(1 - one, one, n, 0)$p11, 0)
+  }
+  # Three blocks of one unit, exactly one of them in control
+  p11 <- ht_between_blocks(c(0.55, 0.65, 0.8), c(1, 1, 1))$p11
+  expect_identical(p11[upper.tri(p11)], c(0, 0, 0))
+})
+
 test_that("a balanced design with no known joint probabilities gives NA and says why", {
   skip_if_not_installed("randomizr", "2.0.1")
   set.seed(343)
