@@ -12,6 +12,10 @@ With one unit or cluster in an arm, no two of that arm are ever observed togethe
 
 The documentation said that the variance from a named vector or matrix of probabilities is valid for any design. It assumes that units were assigned independently, and it can be far too small when clusters were. Pass an `ra_declaration`. A standard error computed from probabilities rather than a declaration now warns, once per session, that it assumes independent assignment: with one of two units treated and outcomes 1 and -1, the declaration gives the true variance of 4 and the same marginal probabilities give 2. `se_type = "none"` and point estimates are unaffected.
 
+### `horvitz_thompson()` standard errors no longer treat rare pairs as impossible
+
+Two units assigned together with probability below 1e-12 were handled as if they never were, which adds a conservative term to the variance. With 1,000 units and an expected 1.0000001 of them treated, the variance was twice what it should be. Only designs with such a pair are affected.
+
 ### `horvitz_thompson()` standard errors are corrected when units do not divide evenly among three or more arms
 
 When the units, or the clusters, of a design or of one of its blocks do not divide evenly among three or more arms, `randomizr` varies the arm sizes from draw to draw. The variance used the average size as if it were fixed, which made standard errors too small when outcomes are far from zero: with three equal arms, coverage of a nominal 95% interval was 66% in a simulation with 15 blocks of 4 and 78% with blocks of 10, and in small designs the standard error was often `NA`. The variance now averages over the sizes the design can produce. When two or more units are left over and the arms' chances of one differ, the sizes are those `randomizr` draws in versions after 2.0.1; through 2.0.1 its draw did not meet the stated probabilities in those designs. Two-arm designs, and designs that divide evenly, are unaffected.
